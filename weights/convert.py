@@ -82,7 +82,14 @@ def unpack_dequant(buf, N, K, gscale):
 # ---------------- requantisation (bytes/token experiments) ----------------
 # NM5_REQUANT="regex=fmt;regex=fmt": FP8/BF16 2-D weights matching regex are re-encoded as
 # nvfp4_t16x64 (16-group e4m3 scales + fp32 global, NVIDIA's recipe) or f8_e4m3 (per-tensor).
-RULES = [tuple(r.split("=")) for r in os.environ.get("NM5_REQUANT", "").split(";") if r]
+def _rules(spec):
+    """NM5_REQUANT='regex=fmt;...' or '@file' (one regex=fmt per line, # comments) e.g. weights/variants/*.rules"""
+    if spec.startswith("@"):
+        spec = ";".join(l.strip() for l in open(spec[1:]) if l.strip() and not l.startswith("#"))
+    return [tuple(r.rsplit("=", 1)) for r in spec.split(";") if r]
+
+
+RULES = _rules(os.environ.get("NM5_REQUANT", ""))
 E4M3_VALS = e4m3_to_f32(np.arange(128, dtype=np.uint8))  # non-negative codes, monotone; 127 = NaN
 E4M3_MID = (E4M3_VALS[:126] + E4M3_VALS[1:127]) / 2
 FP4_MAG = FP4_LUT[:8]; FP4_MID = (FP4_MAG[:-1] + FP4_MAG[1:]) / 2
