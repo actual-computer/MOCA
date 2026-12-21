@@ -42,11 +42,11 @@ int main(int argc, char **argv) {
   int *gg = slurp(dir, "golden_greedy.i32", &nb); int NG = nb / 4;
   float *gv = slurp(dir, "golden_vision.f32", &nb); int nvg = nb / 4;
   float *pix = slurp(dir, "pixels.f32", &nb);
-  for (int k = 0; k < 3; k++) {
-    if (k == 0) kernels_ref_init(); else if (k == 1) kernels_neon_init(); else kernels_asm_init();
+  for (int k = 0; k < 4; k++) {
+    if (k == 0) kernels_ref_init(); else if (k == 1) kernels_neon_init(); else kernels_asm_init_variant(k == 2 ? "asm-fp" : "asm");
     // asm nvfp4 GEMV quantises activations to int8 per 64: looser tolerance, still top-1 exact.
-    double tol = k == 2 ? 2e-2 : 1e-4;
-    printf("[kernels=%s]%s\n", KS.name, k == 2 ? " (accuracy report: int8-activation GEMV; not part of the pass gate)" : "");
+    double tol = k == 3 ? 2e-2 : k == 2 ? 3e-3 : 1e-4;
+    printf("[kernels=%s]%s\n", KS.name, k == 3 ? " (accuracy report: int8-activation GEMV; not part of the pass gate)" : "");
     int f0 = fails;
     char bin[1024]; snprintf(bin, sizeof bin, "%s/model.bin", dir);
     model m; model_load(&m, bin, NULL);

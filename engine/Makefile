@@ -2,11 +2,15 @@ CC = clang
 # C only targets armv8.6 (+dotprod); SME/NEON asm comes from B's kernels/ sources, built here into
 # build/k so a half-edited kernels/build never breaks the engine. Kernels used: see ARCH.md.
 CFLAGS = -O2 -march=armv8.6-a+fp16+dotprod -Wall -Wno-unused-result -I../kernels/include -DHAVE_ASM_KERNELS $(EXTRA)
-ASFLAGS = -march=armv9-a+sme2
-KS_ASM ?= gemv_nvfp4
-KOBJ = $(patsubst %,build/k/%.o,$(KS_ASM)) build/k/quant_act.o
-SRC = json.c ops.c model.c vision.c gen.c kernels_asm.c
+ASFLAGS = -march=armv9-a+sme2 -I../kernels/include
+KS_ASM ?= gemv_nvfp4 gemv_fp8 gemv_bf16 ops ssm attn_sme gemm_sme bw
+KOBJ = $(patsubst %,build/k/%.o,$(KS_ASM)) build/k/quant_act.o build/k/nm5_mt.o
+SRC = json.c ops.c model.c vision.c gen.c kernels_asm.c metal_fwd.c
 OBJ = $(patsubst %.c,build/%.o,$(SRC))
+ifeq ($(METAL),1)
+EXTRA += -DHAVE_METAL
+LIBS = ../metal/build/libnm5metal.a -framework Metal -framework Foundation
+endif
 
 all: m5 build/test_tiny
 build/%.o: %.c engine.h | build
@@ -16,9 +20,9 @@ build/k/%.o: ../kernels/%.S | build
 build/k/%.o: ../kernels/%.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
 m5: build/main.o $(OBJ) $(KOBJ)
-	$(CC) $(CFLAGS) $^ -o $@ -lm
+	$(CC) $(CFLAGS) $^ -o $@ -lm $(LIBS)
 build/test_tiny: test/test_tiny.c $(OBJ) $(KOBJ)
-	$(CC) $(CFLAGS) $^ -o $@ -lm
+	$(CC) $(CFLAGS) $^ -o $@ -lm $(LIBS)
 test/tiny/model.bin:
 	uv run --python 3.13 --with torch --with "transformers>=5" --with numpy test/tiny_golden.py test/tiny
 test: build/test_tiny test/tiny/model.bin

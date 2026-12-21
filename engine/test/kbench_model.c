@@ -5,7 +5,7 @@
 #include <string.h>
 int main(int argc, char **argv) {
   kernels_neon_init(); if (argc > 2 && !strcmp(argv[2], "asm")) kernels_asm_init();
-  g_threads = 18; model m; char b[512]; snprintf(b, sizeof b, "%s/model.bin", argv[1]); model_load(&m, b, NULL);
+  g_threads = argc > 3 ? atoi(argv[3]) : 16; model m; char b[512]; snprintf(b, sizeof b, "%s/model.bin", argv[1]); model_load(&m, b, NULL);
   tensor *ts[] = {m.lm_head, m.L[0].in_proj, m.L[0].out_proj, m.L[1].sh_up, m.L[1].fc1, m.L[1].gate};
   const char *nm[] = {"lm_head", "mamba.in_proj", "mamba.out_proj", "shared.up", "fc1_latent", "router"};
   float *x = calloc(1 << 16, 4), *y = malloc(sizeof(float) << 18);

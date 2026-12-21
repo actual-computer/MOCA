@@ -60,13 +60,13 @@ static void dump_cb(const float *lg, int V, void *ud) { fwrite(lg, 4, V, (FILE *
 
 int main(int argc, char **argv) {
   const char *mpath = NULL, *cfg = NULL, *pfile = NULL, *ids_s = NULL, *dump = NULL, *dumpp = NULL, *img = NULL, *kern = "neon";
-  int n = 32, spec = 0, bench = 0, ctx = 0, eos = -2, ih = 512, iw = 512; float temp = 0, top_p = 1; uint64_t seed = 0;
+  int plen = 0, n = 32, spec = 0, bench = 0, ctx = 0, eos = -2, ih = 512, iw = 512; float temp = 0, top_p = 1; uint64_t seed = 0;
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i]; const char *v = i + 1 < argc ? argv[i + 1] : NULL;
 #define ARG(name) (!strcmp(a, name) && v && ++i)
     if (ARG("--model")) mpath = v; else if (ARG("--config")) cfg = v;
     else if (ARG("--prompt-ids")) pfile = v; else if (ARG("--ids")) ids_s = v;
-    else if (ARG("--n")) n = atoi(v); else if (ARG("--temp")) temp = atof(v); else if (ARG("--top-p")) top_p = atof(v);
+    else if (ARG("--n")) n = atoi(v); else if (ARG("--prompt-len")) plen = atoi(v); else if (ARG("--temp")) temp = atof(v); else if (ARG("--top-p")) top_p = atof(v);
     else if (ARG("--seed")) seed = strtoull(v, 0, 10); else if (!strcmp(a, "--spec")) spec = 1;
     else if (ARG("--image")) img = v; else if (ARG("--image-hw")) sscanf(v, "%dx%d", &ih, &iw);
     else if (ARG("--dump-logits")) dump = v; else if (ARG("--dump-prompt-logits")) dumpp = v;
@@ -74,10 +74,10 @@ int main(int argc, char **argv) {
     else if (ARG("--ctx")) ctx = atoi(v); else if (!strcmp(a, "--bench")) bench = 1; else if (ARG("--eos")) eos = atoi(v);
     else usage();
   }
-  if (!mpath || (!pfile && !ids_s)) usage();
+  if (!mpath || (!pfile && !ids_s && !plen)) usage();
   if (!g_threads) { int nc = 0; size_t l = sizeof nc; sysctlbyname("hw.activecpu", &nc, &l, 0, 0); g_threads = nc > 0 ? nc : 8; }
   if (!strcmp(kern, "ref")) kernels_ref_init(); else if (!strcmp(kern, "neon")) kernels_neon_init();
-  else if (!kernels_asm_init()) { fprintf(stderr, "asm kernels not linked, using neon\n"); kernels_neon_init(); }
+  else if (!kernels_asm_init_variant(kern)) { fprintf(stderr, "asm kernels not linked, using neon\n"); kernels_neon_init(); }
 
   char bin[1024]; struct stat st;
   if (!stat(mpath, &st) && S_ISDIR(st.st_mode)) snprintf(bin, sizeof bin, "%s/model.bin", mpath); else snprintf(bin, sizeof bin, "%s", mpath);
@@ -86,7 +86,11 @@ int main(int argc, char **argv) {
   double tload = now_s() - t0;
   if (eos == -2) eos = 11;
 
-  int T; int *ids = pfile ? read_ids(pfile, &T, 1) : read_ids(ids_s, &T, 0);
+  int T; int *ids;
+  if (plen) {   // bench: deterministic pseudo-random prompt (LCG), ids in [1000, 100000)
+    T = plen; ids = malloc(sizeof(int) * T); uint64_t r = 12345;
+    for (int i = 0; i < T; i++) { r = r * 6364136223846793005ull + 1442695040888963407ull; ids[i] = 1000 + (int)((r >> 33) % 99000); }
+  } else ids = pfile ? read_ids(pfile, &T, 1) : read_ids(ids_s, &T, 0);
   for (int i = 0; i < T; i++) if (ids[i] < 0 || ids[i] >= m.vocab) { fprintf(stderr, "token id %d out of range\n", ids[i]); return 1; }
   if (!ctx) ctx = T + n + 8;
   float *x = malloc((size_t)T * m.H * 4); embed_tokens(&m, ids, T, x);
@@ -101,6 +105,16 @@ int main(int argc, char **argv) {
     free(px); free(ve);
   }
   state *s = state_new(&m, ctx);
+  { extern int g_metal; int metal_init(model *m, int ctx); const char *b = getenv("NM5_BACKEND");
+    if (b && !strcmp(b, "metal")) {
+#ifdef HAVE_METAL
+      if (metal_init(&m, ctx)) { fprintf(stderr, "metal init failed\n"); return 1; }
+      g_metal = 1; KS.name = "metal";
+      if (spec) { fprintf(stderr, "metal backend: --spec not supported yet, disabled\n"); spec = 0; }
+#else
+      fprintf(stderr, "built without Metal (make METAL=1)\n"); return 1;
+#endif
+    } }
   if (dumpp) {   // all prompt-position logits, then exit (accuracy eval path)
     float *lg = malloc((size_t)T * m.vocab * 4);
     forward(&m, s, x, T, NULL, lg, T);

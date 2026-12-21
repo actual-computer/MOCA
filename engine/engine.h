@@ -18,7 +18,7 @@ jval *json_get(const jval *o, const char *key);
 double json_num(const jval *o, const char *key, double dflt);
 
 // ---------------- tensors ----------------
-typedef enum { F_NVFP4 = 1, F_FP8, F_BF16, F_F32 } tfmt;
+typedef enum { F_NVFP4 = 1, F_FP8, F_BF16, F_F32, F_OTHER } tfmt;   // F_OTHER: unused (e.g. i64 buffers)
 typedef struct {
   const char *name;
   tfmt fmt;
@@ -37,6 +37,7 @@ typedef void (*gemm_fn)(const uint8_t *W, int N, int K, float scale,
                         const float *x, int M, float *y, int ldy, int n0, int n1);
 typedef struct { gemm_fn nvfp4, fp8, bf16, f32; const char *name; } kernel_set;
 extern kernel_set KS;
+int kernels_asm_init_variant(const char *v);
 void kernels_ref_init(void);
 void kernels_neon_init(void);
 int kernels_asm_init(void);   // returns 0 if asm kernels not linked

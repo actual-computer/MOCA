@@ -108,3 +108,13 @@ positions and exits (for eval/ golden comparison). Tokenization is outside the e
 ## Build
 `make` (engine + test), `make test` (generates test/tiny via uv + torch + transformers if missing).
 B's .S/.c files are compiled into `build/k/` from kernels/ sources (read-only use).
+
+## Phase 2 (role E, real weights) — see NOTES-E.md for the tables and commands
+- `metal_fwd.c`: NM5_BACKEND=metal (build `make METAL=1`, links metal/build/libnm5metal.a): full decode
+  step on the GPU through G's shim, weights zero-copy from the mmap, own GPU state (SSM, conv, fp16 KV).
+  Real weights: 46.1 tok/s decode (79% of GPU roofline), gate pass. `--spec` not yet on Metal (needs M=2 kernels).
+- Kernel variants `--kernels neon|asm|asm-fp|asm-fp8|asm-nvfp4|asm-nf8` (kernels_asm.c); B's fp8/bf16 asm
+  now linked (B fixed the gemv_fp8.S assemble error upstream). NM5_ASM_M1ONLY=1 sends M>1 to NEON.
+- MTP input is norm_f(h) (was raw h): acceptance 94.6% on real weights; NM5_MTP_ORDER / NM5_MTP_HID knobs.
+- `--prompt-len N` (deterministic random prompt for bench/run.sh), `NM5_PREFAULT=1` (pre-map every page),
+  `test/eval_real.sh` (accuracy gate on real weights), i64 tensors skipped.

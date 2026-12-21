@@ -51,7 +51,7 @@ static tfmt parse_fmt(const char *s) {
   if (!strncmp(s, "f8", 2) || !strncmp(s, "fp8", 3)) return F_FP8;
   if (!strcmp(s, "bf16")) return F_BF16;
   if (!strcmp(s, "f32") || !strcmp(s, "float32")) return F_F32;
-  DIE("unknown tensor fmt %s", s);
+  return F_OTHER;
 }
 
 static void load_manifest(model *m, const char *bin) {
@@ -61,6 +61,16 @@ static void load_manifest(model *m, const char *bin) {
   m->map = mmap(NULL, m->map_bytes, PROT_READ, MAP_SHARED, fd, 0);
   if (m->map == MAP_FAILED) DIE("mmap");
   close(fd);
+  // Prefault every 16 KiB page in parallel (page cache -> page table). Without it each decode step
+  // soft-faults on the first touch of every newly routed expert (~1 s/token early in a run).
+  if (getenv("NM5_PREFAULT")) {   // opt-in: harmful when the file is not fully in page cache
+    const volatile uint8_t *b = m->map; size_t pg = 16384, np = (m->map_bytes + pg - 1) / pg, ch = 4096;
+    par_for((np + ch - 1) / ch, ^(size_t c) {
+      uint8_t acc = 0; size_t e = (c + 1) * ch < np ? (c + 1) * ch : np;
+      for (size_t i = c * ch; i < e; i++) acc ^= b[i * pg];
+      (void)acc;
+    });
+  }
   char mp[1024]; snprintf(mp, sizeof mp, "%s.manifest.json", bin);
   size_t len; char *txt = slurp(mp, &len); if (!txt) DIE("read %s", mp);
   jval *j = json_parse(txt, len); if (!j) DIE("parse manifest");
@@ -423,7 +433,19 @@ static void head_with_norm(model *m, const float *hid, const float *nw, int T, f
 void lm_head(model *m, const float *hid, int T, float *logits) { head_with_norm(m, hid, m->norm_fw, T, logits); }
 
 double g_prof[4]; int g_prof_on;   // seconds per layer type (+ [3] = lm_head) when g_prof_on
+int g_metal;
+void metal_step(model *m, const float *x, int pos, float *hid, float *logits);
 void forward(model *m, state *s, float *x, int T, float *hid_out, float *logits, int nlogits) {
+  if (g_metal) {   // GPU backend: token by token (metal_fwd.c)
+    double t0 = now_s();
+    for (int t = 0; t < T; t++) {
+      int li = t - (T - nlogits);
+      metal_step(m, x + (size_t)t * m->H, s->pos + t, hid_out ? hid_out + (size_t)t * m->H : NULL,
+                 logits && nlogits > 0 && li >= 0 ? logits + (size_t)li * m->vocab : NULL);
+    }
+    s->pos += T; if (g_prof_on) g_prof[0] += now_s() - t0;
+    return;
+  }
   for (int i = 0; i < m->n_layers; i++) {
     double t0 = g_prof_on ? now_s() : 0;
     block(m, s, &m->L[i], x, T, 0);
@@ -441,10 +463,19 @@ void mtp_forward(model *m, state *s, const float *hid, const int *tok, int T, fl
   int H = m->H; float *e = malloc((size_t)T * H * 4), *cat = malloc((size_t)T * 2 * H * 4), *x = malloc((size_t)T * H * 4);
   float *en = f32_copy(m->mtp_enorm), *hn = f32_copy(m->mtp_hnorm), *fn = f32_copy(m->mtp_fnorm);
   embed_tokens(m, tok, T, e);
+  // Variants for verifying against real acceptance: NM5_MTP_ORDER=he puts hnorm(h) first;
+  // The MTP head takes norm_f(h) (post final norm): measured on real weights, p00 64 tok: emb-first +
+  // norm_f(h) accepts 20/21 drafts; emb-first + raw h 10/31; h-first 0/41. NM5_MTP_HID=raw for the old input.
+  static int swap = -1, nf = -1;
+  if (swap < 0) { const char *v = getenv("NM5_MTP_ORDER"); swap = v && !strcmp(v, "he"); v = getenv("NM5_MTP_HID"); nf = !(v && !strcmp(v, "raw")); }
+  float *hb = malloc((size_t)H * 4);
   for (int t = 0; t < T; t++) {
-    rmsnorm(cat + (size_t)t * 2 * H, e + (size_t)t * H, en, H, m->eps);
-    rmsnorm(cat + (size_t)t * 2 * H + H, hid + (size_t)t * H, hn, H, m->eps);
+    const float *h = hid + (size_t)t * H;
+    if (nf) { rmsnorm(hb, h, m->norm_fw, H, m->eps); h = hb; }
+    rmsnorm(cat + (size_t)t * 2 * H + (swap ? H : 0), e + (size_t)t * H, en, H, m->eps);
+    rmsnorm(cat + (size_t)t * 2 * H + (swap ? 0 : H), h, hn, H, m->eps);
   }
+  free(hb);
   linear(m->mtp_eh, cat, T, x);
   for (int i = 0; i < 2; i++) block(m, s, &m->mtp[i], x, T, 1);
   s->mpos += T;
