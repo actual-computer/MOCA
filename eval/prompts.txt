@@ -1,0 +1,15 @@
+What is the capital of France? Answer in one word.
+---
+Write a Python function that returns the n-th Fibonacci number iteratively.
+---
+Explain in two sentences why the sky is blue.
+---
+Translate to German: "The meeting has been moved to Thursday afternoon."
+---
+You are a computer-use agent. The screen shows a login form with fields "Email" and "Password" and a button "Sign in". List the actions needed to log in as alice@example.com.
+---
+If a train leaves at 3:40 pm and the trip takes 2 hours 35 minutes, when does it arrive? Think step by step.
+---
+Summarize the plot of Romeo and Juliet in three bullet points.
+---
+What is 17 * 23?
