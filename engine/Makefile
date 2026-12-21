@@ -13,7 +13,7 @@ build/%.o: %.c engine.h | build
 	$(CC) $(CFLAGS) -c $< -o $@
 build/k/%.o: ../kernels/%.S | build
 	$(CC) $(ASFLAGS) -c $< -o $@
-build/k/quant_act.o: ../kernels/quant_act.c | build
+build/k/%.o: ../kernels/%.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
 m5: build/main.o $(OBJ) $(KOBJ)
 	$(CC) $(CFLAGS) $^ -o $@ -lm

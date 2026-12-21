@@ -108,6 +108,8 @@ void mtp_step(model *m, state *s, const float *hid, int tok, float *hid_out, flo
 int vision_encode(model *m, const float *pix, int Hp, int Wp, float *out);
 
 // ---------------- ops ----------------
+gemm_fn kernel_for(const tensor *W);
+extern double g_prof[4]; extern int g_prof_on;
 void linear(const tensor *W, const float *x, int M, float *y);          // multithreaded over N
 void linear_st(const tensor *W, const float *x, int M, float *y);       // single-threaded
 void rmsnorm(float *y, const float *x, const float *w, int n, float eps);
@@ -115,4 +117,6 @@ float bf16f(uint16_t v);
 void to_f32(const tensor *t, float *out);    // bf16/f32 small tensors
 float *f32_copy(const tensor *t);
 double now_s(void);
+// Parallel loop on B's spinning thread pool (kernels/nm5_mt.c); nested calls run serially.
+void par_for(size_t n, void (^fn)(size_t i));
 extern int g_threads;

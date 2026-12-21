@@ -108,6 +108,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "wrote %d x %d prompt logits to %s\n", T, m.vocab, dumpp);
     return 0;
   }
+  g_prof_on = bench;
   FILE *df = dump ? fopen(dump, "wb") : NULL;
   int *out = malloc(sizeof(int) * (n + 2)); double stt[4];
   int ng = generate(&m, s, ids, x, T, n, temp, top_p, seed, spec, eos, out, stt, df ? dump_cb : NULL, df);
@@ -117,6 +118,13 @@ int main(int argc, char **argv) {
   if (bench)
     printf("{\"engine\":\"m5\",\"kernels\":\"%s\",\"threads\":%d,\"spec\":%d,\"prompt_tokens\":%d,\"gen_tokens\":%d,"
            "\"load_s\":%.3f,\"vision_s\":%.3f,\"prefill_tok_s\":%.2f,\"decode_tok_s\":%.3f,\"decode_forward_calls\":%.0f,"
-           "\"draft_accepted\":%.0f}\n", KS.name, g_threads, spec && m.has_mtp, T, ng, tload, tvis, T / stt[0], dec, stt[2], stt[3]);
+           "\"draft_accepted\":%.0f,", KS.name, g_threads, spec && m.has_mtp, T, ng, tload, tvis, T / stt[0], dec, stt[2], stt[3]);
+  if (bench) {
+    int cnt[3] = {0}; for (int i = 0; i < m.n_layers; i++) cnt[m.L[i].type]++;
+    double c = stt[2] > 0 ? stt[2] : 1;
+    printf("\"ms_per_call\":{\"mamba_layer\":%.3f,\"moe_layer\":%.3f,\"attn_layer\":%.3f,\"lm_head\":%.3f}}\n",
+           cnt[0] ? g_prof[0] / c / cnt[0] * 1e3 : 0, cnt[1] ? g_prof[1] / c / cnt[1] * 1e3 : 0,
+           cnt[2] ? g_prof[2] / c / cnt[2] * 1e3 : 0, g_prof[3] / c * 1e3);
+  }
   return 0;
 }

@@ -1,6 +1,5 @@
 // Model loading (mmap of D's packed layout) and the Nemotron-H forward pass.
 #include "engine.h"
-#include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
@@ -259,7 +258,7 @@ static void mamba(model *m, state *s, layer *l, const float *xn, int T, float *o
   float *ssm = s->ssm + (size_t)l->mamba_idx * ssm_sz;
   int ck = g_ckpt_t;
   // causal depthwise conv + silu, parallel over channel blocks
-  dispatch_apply((CD + 255) / 256, DISPATCH_APPLY_AUTO, ^(size_t blk) {
+  par_for((CD + 255) / 256, ^(size_t blk) {
     int c0 = (int)blk * 256, c1 = c0 + 256 > CD ? CD : c0 + 256;
     for (int c = c0; c < c1; c++) {
       float win[8]; for (int j = 0; j < KC - 1; j++) win[j] = cst[(size_t)j * CD + c];
@@ -275,7 +274,7 @@ static void mamba(model *m, state *s, layer *l, const float *xn, int T, float *o
     }
   });
   float *y = malloc((size_t)T * MI * 4);
-  dispatch_apply(NH, DISPATCH_APPLY_AUTO, ^(size_t h) {
+  par_for(NH, ^(size_t h) {
     int g = (int)h / hpg;
     float *st = ssm + h * HD * NS;
     for (int t = 0; t < T; t++) {
@@ -313,7 +312,7 @@ static void attention(model *m, float *K, float *V, int max_ctx, int pos, layer 
       memcpy(V + ((size_t)h * max_ctx + pos + t) * D, v + ((size_t)t * NK + h) * D, D * 4);
     }
   float *o = malloc((size_t)T * NH * D * 4); float sc = 1.f / sqrtf((float)D);
-  dispatch_apply((size_t)NH * T, DISPATCH_APPLY_AUTO, ^(size_t job) {
+  par_for((size_t)NH * T, ^(size_t job) {
     int h = (int)(job % NH), t = (int)(job / NH), kh = h / rep, n = pos + t + 1;
     const float *qv = q + ((size_t)t * NH + h) * D;
     const float *Kh = K + (size_t)kh * max_ctx * D, *Vh = V + (size_t)kh * max_ctx * D;
@@ -333,7 +332,7 @@ static void moe(model *m, layer *l, const float *xn, int T, float *out) {
   int *idx = malloc(sizeof(int) * T * K); float *wt = malloc(sizeof(float) * T * K);
   float *logit = malloc((size_t)T * E * 4);
   linear(l->gate, xn, T, logit);   // router: bf16 weights, fp32 accumulate
-  dispatch_apply(T, DISPATCH_APPLY_AUTO, ^(size_t t) {
+  par_for(T, ^(size_t t) {
     float *lg = logit + t * E;
     for (int e = 0; e < E; e++) lg[e] = 1.f / (1.f + expf(-lg[e]));
     int *id = idx + t * K; float *ww = wt + t * K;
@@ -357,16 +356,31 @@ static void moe(model *m, layer *l, const float *xn, int T, float *out) {
   int *fill = calloc(E, sizeof(int)); for (int i = 0; i < T * K; i++) { int e = idx[i]; slot[start[e] + fill[e]++] = i; }
   int nact = 0; int *act = malloc(sizeof(int) * E); for (int e = 0; e < E; e++) if (cnt[e]) act[nact++] = e;
   float *res = malloc((size_t)T * K * LT * 4);  // per (token,k) expert output
-  dispatch_apply(nact, DISPATCH_APPLY_AUTO, ^(size_t ai) {
-    int e = act[ai], n = cnt[e];
-    float *xin = malloc((size_t)n * LT * 4), *hb = malloc((size_t)n * I * 4), *yo = malloc((size_t)n * LT * 4);
-    for (int r = 0; r < n; r++) memcpy(xin + (size_t)r * LT, lat + (size_t)(slot[start[e] + r] / K) * LT, LT * 4);
-    linear_st(l->ex_up[e], xin, n, hb);
-    for (size_t i = 0; i < (size_t)n * I; i++) { float a = hb[i] > 0 ? hb[i] : 0; hb[i] = a * a; }
-    linear_st(l->ex_down[e], hb, n, yo);
-    for (int r = 0; r < n; r++) { int s = slot[start[e] + r]; float w = wt[s]; float *d = res + (size_t)s * LT, *src = yo + (size_t)r * LT; for (int i = 0; i < LT; i++) d[i] = src[i] * w; }
-    free(xin); free(hb); free(yo);
+  // Two phases, each split into (expert x row-chunk) jobs so all cores stay busy even when the
+  // number of active experts (22 at decode) is not a multiple of the core count.
+  size_t *xoff = malloc(sizeof(size_t) * (nact + 1)); xoff[0] = 0;
+  for (int a = 0; a < nact; a++) xoff[a + 1] = xoff[a] + cnt[act[a]];
+  float *xin = malloc(xoff[nact] * LT * 4), *hb = malloc(xoff[nact] * I * 4), *yo = malloc(xoff[nact] * LT * 4);
+  for (int a = 0; a < nact; a++) { int e = act[a];
+    for (int r = 0; r < cnt[e]; r++) memcpy(xin + (xoff[a] + r) * LT, lat + (size_t)(slot[start[e] + r] / K) * LT, LT * 4); }
+  int cu = I >= 1024 ? 4 : 1, cd = LT >= 512 ? 2 : 1;   // chunks per expert (multiples of 16 rows)
+  int ru = (I / cu + 15) / 16 * 16, rd = (LT / cd + 15) / 16 * 16;
+  par_for((size_t)nact * cu, ^(size_t job) {
+    int a = (int)(job / cu), c = (int)(job % cu), e = act[a], n = cnt[e];
+    int n0 = c * ru, n1 = n0 + ru > I ? I : n0 + ru; if (n0 >= n1) return;
+    const tensor *W = l->ex_up[e]; float *h = hb + xoff[a] * I;
+    kernel_for(W)(W->data, I, LT, W->scale, xin + xoff[a] * LT, n, h, I, n0, n1);
+    for (int r = 0; r < n; r++) for (int i = n0; i < n1; i++) { float v = h[(size_t)r * I + i]; v = v > 0 ? v : 0; h[(size_t)r * I + i] = v * v; }
   });
+  par_for((size_t)nact * cd, ^(size_t job) {
+    int a = (int)(job / cd), c = (int)(job % cd), e = act[a], n = cnt[e];
+    int n0 = c * rd, n1 = n0 + rd > LT ? LT : n0 + rd; if (n0 >= n1) return;
+    const tensor *W = l->ex_down[e];
+    kernel_for(W)(W->data, LT, I, W->scale, hb + xoff[a] * I, n, yo + xoff[a] * LT, LT, n0, n1);
+  });
+  for (int a = 0; a < nact; a++) { int e = act[a];
+    for (int r = 0; r < cnt[e]; r++) { int s = slot[start[e] + r]; float w = wt[s]; float *d = res + (size_t)s * LT, *src = yo + (xoff[a] + r) * LT; for (int i = 0; i < LT; i++) d[i] = src[i] * w; } }
+  free(xoff); free(xin); free(hb); free(yo);
   for (int t = 0; t < T; t++) {
     float *d = lat + (size_t)t * LT; memset(d, 0, LT * 4);
     for (int k = 0; k < K; k++) { const float *s = res + ((size_t)t * K + k) * LT; for (int i = 0; i < LT; i++) d[i] += s[i]; }
@@ -408,11 +422,18 @@ static void head_with_norm(model *m, const float *hid, const float *nw, int T, f
 }
 void lm_head(model *m, const float *hid, int T, float *logits) { head_with_norm(m, hid, m->norm_fw, T, logits); }
 
+double g_prof[4]; int g_prof_on;   // seconds per layer type (+ [3] = lm_head) when g_prof_on
 void forward(model *m, state *s, float *x, int T, float *hid_out, float *logits, int nlogits) {
-  for (int i = 0; i < m->n_layers; i++) block(m, s, &m->L[i], x, T, 0);
+  for (int i = 0; i < m->n_layers; i++) {
+    double t0 = g_prof_on ? now_s() : 0;
+    block(m, s, &m->L[i], x, T, 0);
+    if (g_prof_on) g_prof[m->L[i].type] += now_s() - t0;
+  }
   s->pos += T;
   if (hid_out) memcpy(hid_out, x, (size_t)T * m->H * 4);
+  double t0 = g_prof_on ? now_s() : 0;
   if (logits && nlogits > 0) lm_head(m, x + (size_t)(T - nlogits) * m->H, nlogits, logits);
+  if (g_prof_on) g_prof[3] += now_s() - t0;
 }
 
 // MTP: rows t: concat(enorm(emb(tok[t])), hnorm(hid[t])) -> eh_proj -> attn block -> moe block -> final norm -> lm_head.

@@ -1,13 +1,53 @@
 // Reference (scalar) and NEON kernels + threaded linear dispatch.
 #include "engine.h"
 #include <arm_neon.h>
-#include <dispatch/dispatch.h>
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
 #include <sys/time.h>
 
 int g_threads = 0;
+// Spinning pthread pool: decode issues ~1000 parallel loops per token, so wake-up latency matters
+// more than idle CPU. Workers spin (yield) for a while, then sleep on a condvar.
+#include <pthread.h>
+#include <stdatomic.h>
+static struct {
+  int n; pthread_t th[64]; pthread_mutex_t m; pthread_cond_t c;
+  _Atomic uint64_t gen; _Atomic size_t next; _Atomic int done; size_t total;
+  void (^fn)(size_t);
+} PP = {.m = PTHREAD_MUTEX_INITIALIZER, .c = PTHREAD_COND_INITIALIZER};
+static _Thread_local int in_par;
+static void pp_run(void) {
+  in_par = 1;
+  for (;;) { size_t i = atomic_fetch_add_explicit(&PP.next, 1, memory_order_relaxed); if (i >= PP.total) break; PP.fn(i); }
+  in_par = 0;
+}
+static void *pp_worker(void *arg) {
+  (void)arg; uint64_t seen = 0;
+  for (;;) {
+    uint64_t g; int spins = 0;
+    while ((g = atomic_load_explicit(&PP.gen, memory_order_acquire)) == seen) {
+      if (++spins < 100000) { __asm__ volatile("yield"); continue; }
+      pthread_mutex_lock(&PP.m);
+      while (atomic_load(&PP.gen) == seen) pthread_cond_wait(&PP.c, &PP.m);
+      pthread_mutex_unlock(&PP.m);
+    }
+    seen = g; pp_run(); atomic_fetch_add_explicit(&PP.done, 1, memory_order_release);
+  }
+  return NULL;
+}
+void par_for(size_t n, void (^fn)(size_t i)) {
+  if (n == 0) return;
+  if (n == 1 || in_par) { for (size_t i = 0; i < n; i++) fn(i); return; }
+  if (!PP.n) {
+    PP.n = (g_threads > 0 ? g_threads : 8) - 1; if (PP.n > 64) PP.n = 64;
+    for (int i = 0; i < PP.n; i++) pthread_create(&PP.th[i], NULL, pp_worker, NULL);
+  }
+  PP.fn = fn; PP.total = n; atomic_store(&PP.next, 0); atomic_store(&PP.done, 0);
+  pthread_mutex_lock(&PP.m); atomic_fetch_add_explicit(&PP.gen, 1, memory_order_release); pthread_cond_broadcast(&PP.c); pthread_mutex_unlock(&PP.m);
+  pp_run();
+  while (atomic_load_explicit(&PP.done, memory_order_acquire) < PP.n) __asm__ volatile("yield");
+}
 kernel_set KS;
 
 double now_s(void) { struct timeval t; gettimeofday(&t, 0); return t.tv_sec + t.tv_usec * 1e-6; }
@@ -200,23 +240,23 @@ void kernels_ref_init(void) { init_luts(); KS = (kernel_set){ref_nvfp4, ref_fp8,
 void kernels_neon_init(void) { init_luts(); KS = (kernel_set){neon_nvfp4, neon_fp8, neon_bf16, ref_f32, "neon"}; }
 
 // ---------- linear ----------
-static gemm_fn pick(const tensor *W) {
+gemm_fn kernel_for(const tensor *W) {
   switch (W->fmt) { case F_NVFP4: return KS.nvfp4; case F_FP8: return KS.fp8; case F_BF16: return KS.bf16; default: return KS.f32; }
 }
 
 void linear_st(const tensor *W, const float *x, int M, float *y) {
   int N = (int)W->shape[0], K = (int)W->shape[1];
-  pick(W)(W->data, N, K, W->scale, x, M, y, N, 0, N);
+  kernel_for(W)(W->data, N, K, W->scale, x, M, y, N, 0, N);
 }
 
 void linear(const tensor *W, const float *x, int M, float *y) {
   int N = (int)W->shape[0], K = (int)W->shape[1];
-  gemm_fn f = pick(W);
+  gemm_fn f = kernel_for(W);
   int align = 16, chunks = g_threads * 4;
   int per = (N / chunks + align - 1) / align * align; if (per < align) per = align;
   int nch = (N + per - 1) / per;
   if (nch <= 1) { f(W->data, N, K, W->scale, x, M, y, N, 0, N); return; }
-  dispatch_apply(nch, DISPATCH_APPLY_AUTO, ^(size_t c) {
+  par_for(nch, ^(size_t c) {
     int a = (int)c * per, b = a + per > N ? N : a + per;
     f(W->data, N, K, W->scale, x, M, y, N, a, b);
   });

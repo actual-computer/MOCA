@@ -1,7 +1,6 @@
 // RADIO ViT-H/16 vision tower + pixel-shuffle + mlp1 projector (prefill-only, BF16 weights).
 // Mirrors transformers' RadioModel and NemotronH_Omni VisionProjector (ps_version v2). See ARCH.md.
 #include "engine.h"
-#include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,7 +71,7 @@ int vision_encode(model *m, const float *pix, int Hp, int Wp, float *out) {
     float *qb = f32_copy(m->v_qkv_b[L]), *pb = f32_copy(m->v_proj_b[L]), *b1 = f32_copy(m->v_fc1_b[L]), *b2 = f32_copy(m->v_fc2_b[L]);
     for (int t = 0; t < T; t++) layernorm(xn + (size_t)t * C, x + (size_t)t * C, n1w, n1b, C, m->v_eps);
     linear(m->v_qkv_w[L], xn, T, qkv); add_bias(qkv, qb, T, 3 * C);
-    dispatch_apply((size_t)NHd * T, DISPATCH_APPLY_AUTO, ^(size_t job) {
+    par_for((size_t)NHd * T, ^(size_t job) {
       int h = (int)(job % NHd), t = (int)(job / NHd);
       const float *q = qkv + (size_t)t * 3 * C + h * hd;
       float *s = malloc((size_t)T * 4), mx = -INFINITY, sum = 0;

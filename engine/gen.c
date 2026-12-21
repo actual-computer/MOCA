@@ -49,6 +49,7 @@ int generate(model *m, state *s, const int *ids, float *x, int T, int n, float t
   double t0 = now_s();
   prefill(m, s, x, T, lg, NULL, hid);
   stats[0] = now_s() - t0;
+  memset(g_prof, 0, sizeof g_prof);
   int ng = 0; t0 = now_s(); double calls = 0, acc = 0;
   int y = sample(lg, V, temp, top_p, &rng); out[ng++] = y; if (on_logits) on_logits(lg, V, ud);
   if (!spec) {
