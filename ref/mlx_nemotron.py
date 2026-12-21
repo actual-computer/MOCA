@@ -76,9 +76,25 @@ class Reader:
         return float(b.view(np.float32)[0])
 
 
-def fp8_dequant(r, p):
-    w = mx.from_fp8(r.get(p + ".weight"), dtype=mx.float32) * r.scalar(p + ".weight_scale")
-    return w.astype(mx.bfloat16)
+class FP8Linear(nn.Module):
+    """e4m3 values held exactly in bf16; per-tensor scale applied to the output (exact dequant)."""
+    def __init__(self, w, s):
+        super().__init__()
+        self.weight, self.scale = w, s
+
+    def to_q8(self):  # MLX affine 8-bit g64: ~FP8 bytes (8.5 bpw), not exact
+        self.weight, self.scales, self.biases = mx.quantize(self.weight, 64, 8)
+
+    def __call__(self, x):
+        if "scales" in self:
+            y = mx.quantized_matmul(x, self.weight, self.scales, self.biases, transpose=True, group_size=64, bits=8)
+        else:
+            y = x @ self.weight.T
+        return y * self.scale
+
+
+def fp8_linear(r, p):
+    return FP8Linear(mx.from_fp8(r.get(p + ".weight"), dtype=mx.bfloat16), mx.array(r.scalar(p + ".weight_scale"), mx.float32))
 
 
 def build(fp8="bf16", model_dir=MODEL, n_layers=None):
@@ -105,10 +121,10 @@ def build(fp8="bf16", model_dir=MODEL, n_layers=None):
             cw = r.get(m + "conv1d.weight")  # [C,1,4] -> mlx [C,4,1]
             weights.append((f"backbone.layers.{L}.mixer.conv1d.weight", cw.moveaxis(2, 1)))
             for n in ["in_proj", "out_proj"]:
-                weights.append((f"backbone.layers.{L}.mixer.{n}.weight", fp8_dequant(r, m + n)))
+                setattr(blk.mixer, n, fp8_linear(r, m + n))
         elif blk.block_type == "*":
             for n in ["q_proj", "k_proj", "v_proj", "o_proj"]:
-                weights.append((f"backbone.layers.{L}.mixer.{n}.weight", fp8_dequant(r, m + n)))
+                setattr(blk.mixer, n, fp8_linear(r, m + n))
         elif blk.block_type == "E":
             mx_ = blk.mixer
             weights.append((f"backbone.layers.{L}.mixer.gate.weight", r.get(m + "gate.weight").astype(mx.float32)))
@@ -136,12 +152,12 @@ def build(fp8="bf16", model_dir=MODEL, n_layers=None):
             print(f"  loaded layer {L} ({time.time()-t0:.0f}s)", file=sys.stderr)
     weights.append(("backbone.embeddings.weight", r.get(P + "backbone.embeddings.weight")))
     weights.append(("backbone.norm_f.weight", r.get(P + "backbone.norm_f.weight")))
-    weights.append(("lm_head.weight", fp8_dequant(r, P + "lm_head")))
+    model.lm_head = fp8_linear(r, P + "lm_head")
     model.load_weights(weights, strict=False)
     if fp8 == "q8":
-        nn.quantize(model, group_size=64, bits=8,
-                    class_predicate=lambda p, mod: isinstance(mod, nn.Linear) and
-                    any(s in p for s in ["in_proj", "out_proj", "q_proj", "k_proj", "v_proj", "o_proj", "lm_head"]))
+        for _, mod in model.named_modules():
+            if isinstance(mod, FP8Linear):
+                mod.to_q8()
     mx.eval(model.parameters())
     print(f"  model ready in {time.time()-t0:.0f}s, active mem {mx.get_active_memory()/1e9:.1f} GB",
           file=sys.stderr)
@@ -179,12 +195,15 @@ def main():
     ap.add_argument("--n", type=int, default=64)
     ap.add_argument("--prompt-len", type=int, default=128)
     ap.add_argument("--fp8", default="bf16", choices=["bf16", "q8"])
+    ap.add_argument("--act", default=None, choices=["bf16", "fp32"], help="activation dtype (golden default fp32)")
     ap.add_argument("--ids-file")
     ap.add_argument("--out")
     ap.add_argument("--gen", type=int, default=32, help="golden: greedy tokens appended after prompt")
     a = ap.parse_args()
     mx.set_wired_limit(int(110e9))
     model = build(a.fp8)
+    if (a.act or ("fp32" if a.cmd == "golden" else "bf16")) == "fp32":
+        model.set_dtype(mx.float32)
     if a.cmd == "gen":
         tok = tokenizer()
         ids = tok.apply_chat_template([{"role": "user", "content": a.prompt}], add_generation_prompt=True)
