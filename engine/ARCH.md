@@ -112,7 +112,9 @@ B's .S/.c files are compiled into `build/k/` from kernels/ sources (read-only us
 ## Phase 2 (role E, real weights) — see NOTES-E.md for the tables and commands
 - `metal_fwd.c`: NM5_BACKEND=metal (build `make METAL=1`, links metal/build/libnm5metal.a): full decode
   step on the GPU through G's shim, weights zero-copy from the mmap, own GPU state (SSM, conv, fp16 KV).
-  Real weights: 46.1 tok/s decode (79% of GPU roofline), gate pass. `--spec` not yet on Metal (needs M=2 kernels).
+  Phase 3: T-row forward (multi-row GEMVs), batched prefill, pipelined greedy decode, MTP `--spec` on the GPU with
+  double-buffered Mamba state (greedy only). 49.96 tok/s greedy, ~69.6 tok/s effective with MTP, 130 tok/s prefill;
+  see NOTES-G.md phase 3. forward() calls metal_forward(); generate() calls metal_decode() when temp <= 0.
 - Kernel variants `--kernels neon|asm|asm-fp|asm-fp8|asm-nvfp4|asm-nf8` (kernels_asm.c); B's fp8/bf16 asm
   now linked (B fixed the gemv_fp8.S assemble error upstream). NM5_ASM_M1ONLY=1 sends M>1 to NEON.
 - MTP input is norm_f(h) (was raw h): acceptance 94.6% on real weights; NM5_MTP_ORDER / NM5_MTP_HID knobs.

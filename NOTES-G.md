@@ -75,3 +75,52 @@ Per layer type (`NM5_ONLY=M|E|A|L`): mamba 40 layers 9.95 ms (474 GB/s), MoE 40 
 - Mamba chain (rmsnorm -> in_proj -> conv -> ssm -> gnorm -> out_proj) has 5 dependent barriers per layer;
   fusing conv into ssm (ring-buffer conv state) and the group norm into out_proj would save ~0.3-0.5 ms.
 - No real-weight end-to-end number from me: model.bin (D's converter output) does not exist yet.
+
+## Phase 3 (Metal path owner: metal/ + engine/metal_fwd.c) — real weights, models/packed unless noted
+Commands: `cd metal && make; cd engine && make METAL=1`; speed `NM5_BACKEND=metal bench/run.sh m5 --n 128 --prompt-len 128
+--model models/packed --eos -1 [--spec]`; MTP on chat prompts `NM5_BACKEND=metal engine/m5 --model models/packed
+--prompt-ids eval/cand/metal3/pNN.ids --n 128 --eos -1 --bench --spec`; gate `NM5_BACKEND=metal engine/test/eval_real.sh <name>`
+(M5_MODEL=models/packed-d1 for d1). Best of 3, GPU checked idle (ioreg Device Utilization) before each run.
+
+| variant | decode tok/s | effective tok/s with MTP (chat prompts p01/p03/p05/p07) | prefill tok/s | % GPU roofline (decode) | gate v1.1 |
+|---|---|---|---|---|---|
+| phase 2 baseline (E) | 46.1 | - | 37.7 | 79.3% of 58.1 | pass 98.83% / 0.0022 |
+| packed (phase 3) | 49.96 | 69.4 / 68.1 / 70.5 / 70.5 (mean 69.6 = 120% of 58.1) | 130.2 | 86.0% of 58.1 | pass 98.98% / 0.00158 |
+| packed-d1 | 52.55 | 73.1 (p05) / 73.2 (p07) | 130.9 | 85.1% of 61.8 (9.51 GB/token) | FAIL 97.90% / 0.00509 |
+MTP acceptance (packed): 62/65, 60/67, 63/64, 63/64 = 248/260 drafts (95.4%); spec tokens == greedy for p05/p07
+(128 tok); p01/p03 diverge at a near-tie (top-2 gap 0.003 / 0.2 logits, T=2 vs T=1 rounding). Random-token
+prompt (bench/run.sh --spec): the model loops on one token, MTP never predicts it, 0/127 accepted -> 33.8 tok/s
+(spec costs ~1.4x a T=1 step). Spec is greedy-only (`--temp > 0` disables it on Metal).
+vs MLX q8 31.8: greedy 1.57x, MTP 2.19x.
+
+What changed (measured with NM5_PROFILE=1, GPU ms, min of 5):
+- Multi-row kernels (M=2/4/8/16 templates of fp8/bf16/nvfp4 GEMV, rows share one weight pass): layers T=1 18.8 ms,
+  T=2 23.4 ms (+24% for 2 rows), T=8 58 ms synthetic / 61 ms real tokens. M=16 measured slower than 2 x M=8.
+- Mamba conv/SSM over T rows with state in registers; SSM/conv state double-buffered per layer: T=2 verify writes
+  the after-row-0 state in place (checkpoint) and the final state to the other buffer; accept = flip a pointer,
+  reject = keep (no copy). mamba T=2 10.0 vs T=1 9.4 ms.
+- Routed MoE: per row for T>2 (union of rows' experts in one M-row segmented kernel was compute bound: 95 vs 61
+  ms per 8-row chunk); union kernel (each selected expert read once, down split into 4 partial groups) for T=2
+  (equal to per-row on real tokens: consecutive tokens share few experts). moe T=2 13.7 vs T=1 9.1 ms.
+- G's requests: wave-ordered MoE ops, separate latent buffer for fc2 input, GEMV dispatch on tensor fmt.
+- Greedy decode: GPU argmax + embedding gather; token t+1 encoded and committed before t is waited on
+  (wall 20.0 ms = GPU 20.0 ms/step, the ~1.2 ms encode gap is gone): 46.1 -> 49.96 tok/s.
+- MTP on GPU: one command buffer = embed [y, d] -> 88 layers T=2 -> lm_head 2 rows -> argmax -> MTP head on both
+  rows (row 0 serves reject, rows 0-1 accept) -> draft argmax. Next step encoded (assuming accept) while the
+  current runs; dropped and re-encoded on reject. GPU 27.3 ms/step for 1.95 tokens.
+- Prefill: chunks of 8 rows, chunk c+1 encoded while c runs, warm-up pass at init (0.4 s, not in prefill time).
+- Accuracy: the router gate now reads fp32 activations (bf16_gemv_xf). Top-k expert choice is discrete, and fp16
+  router input was the main error source: TMAX=1 path KL 0.0056 (FAIL) -> 0.00056; batched path 0.0041 -> 0.0016.
+  fp16 relu2 activations (shared + routed hidden): max |v| = 4772 over all 8 eval prompts (`NM5_OVF=1`), 13.7x below
+  the fp16 limit.
+- d1: +5.2% decode, +3.8% MTP, but with fp16 GEMV activations it fails the gate (D measured 0.0040 with fp32
+  activations; our activation rounding adds ~0.001). Do not ship d1 on Metal.
+
+Not done / measured as small:
+- Conv-into-SSM and group-norm-into-out_proj fusion: upper bound by skipping both kernels (wrong output, timing
+  only, NM5_SKIP_CONV/NM5_SKIP_GN) = 0.26 ms of 18.8 ms (1.4%); not implemented.
+- Shared-expert/router small-matrix kernels with fewer barriers: not done.
+- Simdgroup-matrix GEMM prefill: not done; prefill is bound by per-row routed experts (2.7 GB/token).
+- Spec worst case (degenerate loops): no adaptive fallback to greedy yet (MTP KV would need the skipped pairs).
+Knobs: NM5_TMAX (prefill rows, default 8), NM5_MOE_UNION (max T for the union MoE, default 2), NM5_MOE_P,
+NM5_GATE_H=1 (old fp16 router input), NM5_NOWARM, NM5_DBG (GPU ms/step), NM5_PROFILE (piece timings), NM5_OVF.
