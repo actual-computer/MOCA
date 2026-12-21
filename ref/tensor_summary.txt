@@ -1,0 +1,105 @@
+     1 BF16     [131072, 4096]         language_model.backbone.embeddings.weight
+    40 BF16     [128]                  language_model.backbone.layers.{L}.mixer.A_log
+    40 BF16     [128]                  language_model.backbone.layers.{L}.mixer.D
+    40 BF16     [10240]                language_model.backbone.layers.{L}.mixer.conv1d.bias
+    40 BF16     [10240, 1, 4]          language_model.backbone.layers.{L}.mixer.conv1d.weight
+    40 BF16     [128]                  language_model.backbone.layers.{L}.mixer.dt_bias
+    40 F32      [1]                    language_model.backbone.layers.{L}.mixer.in_proj.input_scale
+    40 F8_E4M3  [18560, 4096]          language_model.backbone.layers.{L}.mixer.in_proj.weight
+    40 F32      []                     language_model.backbone.layers.{L}.mixer.in_proj.weight_scale
+    40 BF16     [8192]                 language_model.backbone.layers.{L}.mixer.norm.weight
+    40 F32      [1]                    language_model.backbone.layers.{L}.mixer.out_proj.input_scale
+    40 F8_E4M3  [4096, 8192]           language_model.backbone.layers.{L}.mixer.out_proj.weight
+    40 F32      []                     language_model.backbone.layers.{L}.mixer.out_proj.weight_scale
+    88 BF16     [4096]                 language_model.backbone.layers.{L}.norm.weight
+ 20480 F32      []                     language_model.backbone.layers.{L}.mixer.experts.{e}.down_proj.input_scale
+ 20480 U8       [1024, 1344]           language_model.backbone.layers.{L}.mixer.experts.{e}.down_proj.weight
+ 20480 F8_E4M3  [1024, 168]            language_model.backbone.layers.{L}.mixer.experts.{e}.down_proj.weight_scale
+ 20480 F32      []                     language_model.backbone.layers.{L}.mixer.experts.{e}.down_proj.weight_scale_2
+ 20480 F32      []                     language_model.backbone.layers.{L}.mixer.experts.{e}.up_proj.input_scale
+ 20480 U8       [2688, 512]            language_model.backbone.layers.{L}.mixer.experts.{e}.up_proj.weight
+ 20480 F8_E4M3  [2688, 64]             language_model.backbone.layers.{L}.mixer.experts.{e}.up_proj.weight_scale
+ 20480 F32      []                     language_model.backbone.layers.{L}.mixer.experts.{e}.up_proj.weight_scale_2
+    40 BF16     [1024, 4096]           language_model.backbone.layers.{L}.mixer.fc1_latent_proj.weight
+    40 BF16     [4096, 1024]           language_model.backbone.layers.{L}.mixer.fc2_latent_proj.weight
+    40 F32      [512]                  language_model.backbone.layers.{L}.mixer.gate.e_score_correction_bias
+    40 BF16     [512, 4096]            language_model.backbone.layers.{L}.mixer.gate.weight
+    40 F32      []                     language_model.backbone.layers.{L}.mixer.shared_experts.down_proj.input_scale
+    40 U8       [4096, 2688]           language_model.backbone.layers.{L}.mixer.shared_experts.down_proj.weight
+    40 F8_E4M3  [4096, 336]            language_model.backbone.layers.{L}.mixer.shared_experts.down_proj.weight_scale
+    40 F32      []                     language_model.backbone.layers.{L}.mixer.shared_experts.down_proj.weight_scale_2
+    40 F32      []                     language_model.backbone.layers.{L}.mixer.shared_experts.up_proj.input_scale
+    40 U8       [5376, 2048]           language_model.backbone.layers.{L}.mixer.shared_experts.up_proj.weight
+    40 F8_E4M3  [5376, 256]            language_model.backbone.layers.{L}.mixer.shared_experts.up_proj.weight_scale
+    40 F32      []                     language_model.backbone.layers.{L}.mixer.shared_experts.up_proj.weight_scale_2
+     8 F32      [1]                    language_model.backbone.layers.{L}.mixer.k_proj.input_scale
+     8 F8_E4M3  [256, 4096]            language_model.backbone.layers.{L}.mixer.k_proj.weight
+     8 F32      []                     language_model.backbone.layers.{L}.mixer.k_proj.weight_scale
+     8 F32      [1]                    language_model.backbone.layers.{L}.mixer.o_proj.input_scale
+     8 F8_E4M3  [4096, 4096]           language_model.backbone.layers.{L}.mixer.o_proj.weight
+     8 F32      []                     language_model.backbone.layers.{L}.mixer.o_proj.weight_scale
+     8 F32      [1]                    language_model.backbone.layers.{L}.mixer.q_proj.input_scale
+     8 F8_E4M3  [4096, 4096]           language_model.backbone.layers.{L}.mixer.q_proj.weight
+     8 F32      []                     language_model.backbone.layers.{L}.mixer.q_proj.weight_scale
+     8 F32      [1]                    language_model.backbone.layers.{L}.mixer.v_proj.input_scale
+     8 F8_E4M3  [256, 4096]            language_model.backbone.layers.{L}.mixer.v_proj.weight
+     8 F32      []                     language_model.backbone.layers.{L}.mixer.v_proj.weight_scale
+     1 BF16     [4096]                 language_model.backbone.norm_f.weight
+     1 F32      [1]                    language_model.lm_head.input_scale
+     1 F8_E4M3  [131072, 4096]         language_model.lm_head.weight
+     1 F32      []                     language_model.lm_head.weight_scale
+     1 BF16     [4096, 8192]           language_model.mtp.layers.{L}.eh_proj.weight
+     1 BF16     [4096]                 language_model.mtp.layers.{L}.enorm.weight
+     1 BF16     [4096]                 language_model.mtp.layers.{L}.hnorm.weight
+     1 F32      [1]                    language_model.mtp.layers.{L}.mixer.k_proj.k_scale
+     1 BF16     [256, 4096]            language_model.mtp.layers.{L}.mixer.k_proj.weight
+     1 BF16     [4096, 4096]           language_model.mtp.layers.{L}.mixer.o_proj.weight
+     1 BF16     [4096, 4096]           language_model.mtp.layers.{L}.mixer.q_proj.weight
+     1 F32      [1]                    language_model.mtp.layers.{L}.mixer.v_proj.v_scale
+     1 BF16     [256, 4096]            language_model.mtp.layers.{L}.mixer.v_proj.weight
+     2 BF16     [4096]                 language_model.mtp.layers.{L}.norm.weight
+     1 BF16     [4096]                 language_model.mtp.layers.{L}.final_layernorm.weight
+   512 F32      [1]                    language_model.mtp.layers.{L}.mixer.experts.{e}.down_proj.input_scale
+   512 U8       [1024, 1344]           language_model.mtp.layers.{L}.mixer.experts.{e}.down_proj.weight
+   512 F8_E4M3  [1024, 168]            language_model.mtp.layers.{L}.mixer.experts.{e}.down_proj.weight_scale
+   512 F32      [1]                    language_model.mtp.layers.{L}.mixer.experts.{e}.down_proj.weight_scale_2
+   512 F32      [1]                    language_model.mtp.layers.{L}.mixer.experts.{e}.up_proj.input_scale
+   512 U8       [2688, 512]            language_model.mtp.layers.{L}.mixer.experts.{e}.up_proj.weight
+   512 F8_E4M3  [2688, 64]             language_model.mtp.layers.{L}.mixer.experts.{e}.up_proj.weight_scale
+   512 F32      [1]                    language_model.mtp.layers.{L}.mixer.experts.{e}.up_proj.weight_scale_2
+     1 BF16     [1024, 4096]           language_model.mtp.layers.{L}.mixer.fc1_latent_proj.weight
+     1 BF16     [4096, 1024]           language_model.mtp.layers.{L}.mixer.fc2_latent_proj.weight
+     1 F32      [512]                  language_model.mtp.layers.{L}.mixer.gate.e_score_correction_bias
+     1 BF16     [512, 4096]            language_model.mtp.layers.{L}.mixer.gate.weight
+     1 F32      [1]                    language_model.mtp.layers.{L}.mixer.shared_experts.down_proj.input_scale
+     1 U8       [4096, 2688]           language_model.mtp.layers.{L}.mixer.shared_experts.down_proj.weight
+     1 F8_E4M3  [4096, 336]            language_model.mtp.layers.{L}.mixer.shared_experts.down_proj.weight_scale
+     1 F32      [1]                    language_model.mtp.layers.{L}.mixer.shared_experts.down_proj.weight_scale_2
+     1 F32      [1]                    language_model.mtp.layers.{L}.mixer.shared_experts.up_proj.input_scale
+     1 U8       [5376, 2048]           language_model.mtp.layers.{L}.mixer.shared_experts.up_proj.weight
+     1 F8_E4M3  [5376, 256]            language_model.mtp.layers.{L}.mixer.shared_experts.up_proj.weight_scale
+     1 F32      [1]                    language_model.mtp.layers.{L}.mixer.shared_experts.up_proj.weight_scale_2
+     1 BF16     [5120]                 mlp1.0.weight
+     1 BF16     [20480, 5120]          mlp1.1.weight
+     1 BF16     [4096, 20480]          mlp1.3.weight
+     1 F32      [3, 1, 1]              vision_model.radio_model.input_conditioner.norm_mean
+     1 F32      [3, 1, 1]              vision_model.radio_model.input_conditioner.norm_std
+    32 BF16     [1280]                 vision_model.radio_model.model.blocks.{L}.attn.proj.bias
+    32 BF16     [1280, 1280]           vision_model.radio_model.model.blocks.{L}.attn.proj.weight
+    32 BF16     [3840]                 vision_model.radio_model.model.blocks.{L}.attn.qkv.bias
+    32 BF16     [3840, 1280]           vision_model.radio_model.model.blocks.{L}.attn.qkv.weight
+    32 BF16     [5120]                 vision_model.radio_model.model.blocks.{L}.mlp.fc1.bias
+    32 BF16     [5120, 1280]           vision_model.radio_model.model.blocks.{L}.mlp.fc1.weight
+    32 BF16     [1280]                 vision_model.radio_model.model.blocks.{L}.mlp.fc2.bias
+    32 BF16     [1280, 5120]           vision_model.radio_model.model.blocks.{L}.mlp.fc2.weight
+    32 BF16     [1280]                 vision_model.radio_model.model.blocks.{L}.norm1.bias
+    32 BF16     [1280]                 vision_model.radio_model.model.blocks.{L}.norm1.weight
+    32 BF16     [1280]                 vision_model.radio_model.model.blocks.{L}.norm2.bias
+    32 BF16     [1280]                 vision_model.radio_model.model.blocks.{L}.norm2.weight
+     1 BF16     [10, 1280]             vision_model.radio_model.model.patch_generator.cls_token.token
+     1 BF16     [1280, 768]            vision_model.radio_model.model.patch_generator.embedder.weight
+     1 BF16     [1, 16384, 1280]       vision_model.radio_model.model.patch_generator.pos_embed
+     1 BF16     [1280, 1536]           vision_model.radio_model.model.patch_generator.video_embedder.weight
+     1 I64      [2]                    vision_model.summary_idxs
+     1 BF16     [1280]                 vision_projector.vision_final_layernorm.bias
+     1 BF16     [1280]                 vision_projector.vision_final_layernorm.weight
