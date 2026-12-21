@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
   float *nw = nm5_mtl_alloc(MI * 4), *logit = nm5_mtl_alloc(E * 4), *bias = nm5_mtl_alloc(E * 4), *wt = nm5_mtl_alloc(64 * 4), *r = nm5_mtl_alloc(L * 4);
   float *qv = nm5_mtl_alloc(H * 4), *kk = nm5_mtl_alloc(256 * 4), *vv = nm5_mtl_alloc(256 * 4), *logits = nm5_mtl_alloc(V * 4);
   uint32_t *idx = nm5_mtl_alloc(64 * 4);
-  uint16_t *xh = nm5_mtl_alloc(MI * 2), *lat = nm5_mtl_alloc(L * 2), *hb = nm5_mtl_alloc(K * I * 2), *sh = nm5_mtl_alloc(SH * 2), *ah = nm5_mtl_alloc(H * 2);
+  uint16_t *xh = nm5_mtl_alloc(MI * 2), *lat = nm5_mtl_alloc(L * 2), *lat2 = nm5_mtl_alloc(L * 2), *hb = nm5_mtl_alloc(K * I * 2), *sh = nm5_mtl_alloc(SH * 2), *ah = nm5_mtl_alloc(H * 2);
   uint16_t *Kc = nm5_mtl_alloc((size_t)na * NKV * CTX * 256), *Vc = nm5_mtl_alloc((size_t)na * NKV * CTX * 256);
   for (int i = 0; i < CD * 4; i++) cw[i] = 0.1f;
   for (int i = 0; i < NH; i++) { A[i] = -1; Dp[i] = 1; dtb[i] = -2; }
@@ -96,7 +96,9 @@ int main(int argc, char **argv) {
     double w0 = now();
     nm5_mtl_begin();
     int mi = 0, ai = 0;
+    const char *only = getenv("NM5_ONLY");
     for (int i = 0; i < NL; i++) {
+      if (only && !strchr(only, pat[i])) continue;
       nm5_mtl_rmsnorm_h(x, nw, xh, H, 1e-5f);
       if (pat[i] == 'M') {
         nm5_mtl_fp8(Ly[i].in, IP, H, 1.0f, xh, zx, 0);
@@ -115,18 +117,19 @@ int main(int argc, char **argv) {
         nm5_mtl_fp8(Ly[i].o, H, H, 1e-3f, ah, x, NM5_ACCUM);
         ai++;
       } else {
+        // issue order = concurrency waves: {gate, fc1, shared-up} -> {router, shared-down} -> segs -> up -> down
         nm5_mtl_bf16(Ly[i].g, E, H, 1.0f, xh, logit, 0);
-        nm5_mtl_router(logit, bias, idx, wt, E, K, 5.0f, 1);
         nm5_mtl_bf16(Ly[i].fc1, L, H, 1.0f, xh, lat, NM5_HALF_OUT);
-        nm5_mtl_moe_gpu(pool[Ly[i].pool], (size_t)E * espan, tab, gs, E, idx, wt, K, I, L, lat, hb, r, 0);
         nm5_mtl_nvfp4(Ly[i].shu, SH, H, 1.0f, xh, sh, NM5_RELU2 | NM5_HALF_OUT);
+        nm5_mtl_router(logit, bias, idx, wt, E, K, 5.0f, 1);
         nm5_mtl_nvfp4(Ly[i].shd, H, SH, 1e-3f, sh, x, NM5_ACCUM);
-        nm5_mtl_f32_to_h(r, lat, L);
-        nm5_mtl_bf16(Ly[i].fc2, H, L, 1e-3f, lat, x, NM5_ACCUM);
+        nm5_mtl_moe_gpu(pool[Ly[i].pool], (size_t)E * espan, tab, gs, E, idx, wt, K, I, L, lat, hb, r, 0);
+        nm5_mtl_f32_to_h(r, lat2, L);
+        nm5_mtl_bf16(Ly[i].fc2, H, L, 1e-3f, lat2, x, NM5_ACCUM);
       }
     }
-    nm5_mtl_rmsnorm_h(x, nw, xh, H, 1e-5f);
-    nm5_mtl_fp8(lm, V, H, 1.0f, xh, logits, 0);
+    if (!only || strchr(only, 'L')) { nm5_mtl_rmsnorm_h(x, nw, xh, H, 1e-5f);
+    nm5_mtl_fp8(lm, V, H, 1.0f, xh, logits, 0); }
     nm5_mtl_end();
     double ms = nm5_mtl_last_gpu_ms(), wms = (now() - w0) * 1e3;
     if (t >= 2) { wsum += wms; if (wms < wbest) wbest = wms; }

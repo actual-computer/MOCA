@@ -48,7 +48,9 @@ int nm5_mtl_init(const char *path) {
   return P_nv && P_fp8 && P_bf && P_ssm && P_attn ? 0 : -1;
 }
 
-const char *nm5_mtl_device_name(void) { return dev.name.UTF8String; }
+const char *nm5_mtl_device_name(void) {
+  static char b[256]; snprintf(b, sizeof b, "%s (maxBufferLength %.1f GB)", dev.name.UTF8String, dev.maxBufferLength / 1e9); return b;
+}
 
 static int add_region(void *base, size_t len) {
   id<MTLBuffer> b = [dev newBufferWithBytesNoCopy:base length:len options:MTLResourceStorageModeShared deallocator:nil];
@@ -243,14 +245,15 @@ void nm5_mtl_kv_append(const float *k, const float *v, uint16_t *Kc, uint16_t *V
 }
 static float *attn_part; static size_t attn_part_n;
 void nm5_mtl_attn(const float *qv, const uint16_t *Kc, const uint16_t *Vc, uint16_t *out, int nq, int nkv, int T, int ctx) {
-  uint32_t CH = getenv("NM5_ACH") ? atoi(getenv("NM5_ACH")) : 32, mc = (ctx + CH - 1) / CH, nch = (T + CH - 1) / CH;
+  uint32_t CH = getenv("NM5_ACH") ? atoi(getenv("NM5_ACH")) : 64, mc = (ctx + CH - 1) / CH, nch = (T + CH - 1) / CH;
   size_t need = (size_t)nq * mc * 132 * 4;
   if (need > attn_part_n) { attn_part = nm5_mtl_alloc(need); attn_part_n = need; }   // grows outside a token only
   uint32_t p[4] = {(uint32_t)nq, (uint32_t)nkv, (uint32_t)T, (uint32_t)ctx};
   rd(qv, nq * 512); rd(Kc, (size_t)nkv * ctx * 256); rd(Vc, (size_t)nkv * ctx * 256); wr(attn_part, need); op();
   [enc setComputePipelineState:P_attn]; setb(qv, 0); setb(Kc, 1); setb(Vc, 2); setb(attn_part, 3);
   [enc setBytes:p length:16 atIndex:4]; [enc setBytes:&CH length:4 atIndex:5];
-  [enc dispatchThreadgroups:MTLSizeMake(nkv, (nch + 3) / 4, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+  [enc dispatchThreadgroups:MTLSizeMake(nkv, nch, 1) threadsPerThreadgroup:MTLSizeMake(32 * (nq / nkv / 4), 1, 1)];
+  if (getenv("NM5_NOMERGE")) return;
   rd(attn_part, need); wr(out, nq * 256); op();
   [enc setComputePipelineState:P_amerge]; setb(attn_part, 0); setb(out, 1);
   [enc setBytes:p length:16 atIndex:2]; [enc setBytes:&CH length:4 atIndex:3];

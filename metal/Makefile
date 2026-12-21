@@ -1,5 +1,5 @@
 B = build
-all: $(B)/nm5.metallib $(B)/libnm5metal.a $(B)/mbench $(B)/tokbench
+all: $(B)/nm5.metallib $(B)/libnm5metal.a $(B)/mbench $(B)/tokbench $(B)/filewrap
 
 $(B)/nm5.air: nm5.metal
 	@mkdir -p $(B)
@@ -16,6 +16,9 @@ $(B)/mbench: mbench.c $(B)/libnm5metal.a
 
 $(B)/tokbench: tokbench.c $(B)/libnm5metal.a
 	clang -O2 -o $@ tokbench.c $(B)/libnm5metal.a -framework Metal -framework Foundation
+
+$(B)/filewrap: filewrap.c $(B)/libnm5metal.a
+	clang -O2 -o $@ filewrap.c $(B)/libnm5metal.a -framework Metal -framework Foundation
 
 check: all
 	cd .. && metal/$(B)/mbench check

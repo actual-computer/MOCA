@@ -295,34 +295,32 @@ kernel void attn_partial(device const float *q [[buffer(0)]], device const half 
                          constant uint &CH [[buffer(5)]],
                          uint2 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
                          uint nsg [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-  // GQA-shared: one simdgroup = (kv head, chunk of CH tokens) for all G=16 q heads of that kv head, so
-  // each K/V row is read once. Lane owns one token of a 32-token batch for QK (q in threadgroup memory),
-  // and 4 of 128 dims for PV (probabilities broadcast with simd_shuffle).
-  constexpr uint G = 16;
-  threadgroup float4 qs[G][32];
-  uint NQ = p.x, NKV = p.y, T = p.z, CTX = p.w, kv = tg.x, c = tg.y * nsg + sg;
-  uint tid = sg * 32 + lane;
+  // GQA: threadgroup = (kv head, chunk of CH tokens); its 4 simdgroups each take 4 of the 16 q heads
+  // sharing that kv head (K/V rows re-read from L1 only). Lane owns one token of a 32-token batch for
+  // QK (q in threadgroup memory) and 4 of 128 dims for PV (probabilities broadcast via simd_shuffle).
+  constexpr uint HG = 4;
+  threadgroup float4 qs[16][32];
+  uint NQ = p.x, NKV = p.y, T = p.z, CTX = p.w, kv = tg.x, c = tg.y;
+  uint G = NQ / NKV, tid = sg * 32 + lane;
   for (uint i = tid; i < G * 32; i += nsg * 32) qs[i / 32][i % 32] = ((device const float4 *)(q + (kv * G) * 128))[i] * rsqrt(128.0f);
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  uint nch = (T + CH - 1) / CH;
-  if (c >= nch) return;
+  uint h0 = sg * HG;
   device const half4 *Kb = (device const half4 *)(Kc + (ulong)kv * CTX * 128);
   device const half4 *Vb = (device const half4 *)(Vc + (ulong)kv * CTX * 128);
-  float m[G], l[G]; float4 acc[G];
-  for (uint h = 0; h < G; h++) { m[h] = -INFINITY; l[h] = 0.0f; acc[h] = 0.0f; }
+  float m[HG], l[HG]; float4 acc[HG];
+  for (uint h = 0; h < HG; h++) { m[h] = -INFINITY; l[h] = 0.0f; acc[h] = 0.0f; }
   uint t1 = min(T, (c + 1) * CH);
   for (uint t0 = c * CH; t0 < t1; t0 += 32) {
     uint t = t0 + lane; bool ok = t < t1;
-    float s[G];
-    for (uint h = 0; h < G; h++) s[h] = 0.0f;
+    float s[HG] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (ok) {
       device const half4 *kr = Kb + t * 32;
       for (uint d = 0; d < 32; d++) {
         float4 kk = float4(kr[d]);
-        for (uint h = 0; h < G; h++) s[h] = fma(kk.x, qs[h][d].x, fma(kk.y, qs[h][d].y, fma(kk.z, qs[h][d].z, fma(kk.w, qs[h][d].w, s[h]))));
+        for (uint h = 0; h < HG; h++) s[h] += dot(kk, qs[h0 + h][d]);
       }
     }
-    for (uint h = 0; h < G; h++) {
+    for (uint h = 0; h < HG; h++) {
       float sv = ok ? s[h] : -INFINITY;
       float mn = max(m[h], simd_max(sv));
       float f = exp(m[h] - mn);
@@ -333,12 +331,12 @@ kernel void attn_partial(device const float *q [[buffer(0)]], device const half 
     uint nb = min(32u, t1 - t0);
     for (uint j = 0; j < nb; j++) {
       float4 v = float4(Vb[(t0 + j) * 32 + lane]);
-      for (uint h = 0; h < G; h++) acc[h] = fma(simd_shuffle(s[h], j), v, acc[h]);
+      for (uint h = 0; h < HG; h++) acc[h] = fma(simd_shuffle(s[h], j), v, acc[h]);
     }
   }
   uint mc = (CTX + CH - 1) / CH;
-  for (uint h = 0; h < G; h++) {
-    device float *o = part + ((ulong)(kv * G + h) * mc + c) * 132;
+  for (uint h = 0; h < HG; h++) {
+    device float *o = part + ((ulong)(kv * G + h0 + h) * mc + c) * 132;
     if (lane == 0) { o[0] = m[h]; o[1] = l[h]; }
     ((device float4 *)(o + 4))[lane] = acc[h];
   }
