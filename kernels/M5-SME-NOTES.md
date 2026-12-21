@@ -96,7 +96,7 @@ threads=12 total 2535
 
 ## Reproduce
 ```
-make -C kernels && kernels/build/test            # 47 checks vs scalar C references, ALL PASS
+make -C kernels && kernels/build/test            # 42 checks vs scalar C references, ALL PASS
 kernels/build/probe [bw|compute]
 kernels/build/smeshare fmopa 1|2|3|6|8|12        # per-cluster SME sharing
 kernels/build/bench gemv_nvfp4|gemv_fp8|gemv_bf16|moe|ssm|gemm_f32|gemm_bf16|gemm_nvfp4|attn

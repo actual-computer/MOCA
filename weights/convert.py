@@ -79,6 +79,54 @@ def unpack_dequant(buf, N, K, gscale):
     return vals * np.repeat(e4m3_to_f32(s), GROUP, 1) * np.float32(gscale)
 
 
+# ---------------- requantisation (bytes/token experiments) ----------------
+# NM5_REQUANT="regex=fmt;regex=fmt": FP8/BF16 2-D weights matching regex are re-encoded as
+# nvfp4_t16x64 (16-group e4m3 scales + fp32 global, NVIDIA's recipe) or f8_e4m3 (per-tensor).
+RULES = [tuple(r.split("=")) for r in os.environ.get("NM5_REQUANT", "").split(";") if r]
+E4M3_VALS = e4m3_to_f32(np.arange(128, dtype=np.uint8))  # non-negative codes, monotone; 127 = NaN
+E4M3_MID = (E4M3_VALS[:126] + E4M3_VALS[1:127]) / 2
+FP4_MAG = FP4_LUT[:8]; FP4_MID = (FP4_MAG[:-1] + FP4_MAG[1:]) / 2
+
+
+def bf16_to_f32(u16): return (np.asarray(u16).astype(np.uint32) << 16).view(np.float32)
+
+
+def enc_e4m3(x):
+    """f32 -> e4m3 byte, round to nearest (ties up), saturating at 448."""
+    a = np.minimum(np.abs(x), 448.0); c = np.searchsorted(E4M3_MID, a, side="left").astype(np.uint8)
+    return np.where(x < 0, c | 0x80, c).astype(np.uint8)
+
+
+def enc_fp4(x):
+    a = np.abs(x); c = np.searchsorted(FP4_MID, a, side="left").astype(np.uint8)
+    return np.where((x < 0) & (c > 0), c | 8, c).astype(np.uint8)
+
+
+def quant_nvfp4(wfn, N, rows=1024):
+    """wfn(r0,r1) -> f32 rows. Returns (tiles, global_scale). Two passes over row blocks (bounded memory)."""
+    amax = max(float(np.abs(wfn(r, min(N, r + rows))).max()) for r in range(0, N, rows))
+    g = amax / (6.0 * 448.0) if amax > 0 else 1.0; out = []
+    for r in range(0, N, rows):
+        w = wfn(r, min(N, r + rows)); n, K = w.shape; wg = w.reshape(n, K // GROUP, GROUP)
+        sc = enc_e4m3(np.abs(wg).max(-1) / 6.0 / g); sf = e4m3_to_f32(sc)[..., None] * np.float32(g)
+        q = enc_fp4(np.where(sf > 0, wg / np.where(sf > 0, sf, 1), 0)).reshape(n, K)
+        out.append(pack_nvfp4((q[:, 0::2] | (q[:, 1::2] << 4)).astype(np.uint8), sc))
+    return np.concatenate(out, 0), g
+
+
+def quant_fp8(wfn, N, rows=1024):
+    amax = max(float(np.abs(wfn(r, min(N, r + rows))).max()) for r in range(0, N, rows))
+    g = amax / 448.0 if amax > 0 else 1.0
+    return np.concatenate([enc_e4m3(wfn(r, min(N, r + rows)) / g) for r in range(0, N, rows)], 0), g
+
+
+def dequant(raw, e):
+    if e["fmt"] == "nvfp4_t16x64": return unpack_dequant(raw, *e["shape"], e["global_scale"])
+    if e["fmt"] == "f8_e4m3": return e4m3_to_f32(np.frombuffer(raw, np.uint8)).reshape(e["shape"]) * np.float32(e.get("global_scale", 1.0))
+    if e["fmt"] == "bf16": return bf16_to_f32(np.frombuffer(raw, np.uint16)).reshape(e["shape"])
+    raise ValueError(e["fmt"])
+
+
 # ---------------- plan ----------------
 def plan(H):
     """Build manifest entries (with offsets) from headers alone."""
@@ -99,6 +147,13 @@ def plan(H):
             if base + ".input_scale" in H: e["src"].append(base + ".input_scale")
         else:
             e.update(fmt=h["dtype"].lower(), nbytes=h["b"] - h["a"])
+        for rx, tgt in RULES:
+            if re.search(rx, n) and e["fmt"] in ("f8_e4m3", "bf16") and len(e["shape"]) == 2 and e["fmt"] != tgt:
+                N, K = e["shape"]
+                if tgt == "nvfp4_t16x64" and (N % TR or K % TK): continue
+                e["requant"] = e["fmt"]; e["fmt"] = tgt
+                e["nbytes"] = N * K // 2 + N * K // GROUP if tgt == "nvfp4_t16x64" else N * K
+                break
         m = EXPERT_RE.match(n)
         if m: e["expert"] = [m[1], int(m[2])]
         ents.append(e)
@@ -142,6 +197,16 @@ def scalar(a): return float(np.asarray(a, np.float32).reshape(-1)[0])
 
 
 def encode(e, H, S):
+    if "requant" in e:
+        src = np.asarray(S.get(H, e["src"][0]))
+        if e["requant"] == "f8_e4m3":
+            s = scalar(S.get(H, e["src"][1])) if len(e["src"]) > 1 else 1.0
+            w = lambda r0, r1: e4m3_to_f32(src[r0:r1]) * np.float32(s)
+        else:
+            w = lambda r0, r1: bf16_to_f32(src[r0:r1])
+        if len(e["src"]) > 2: e["input_scale"] = scalar(S.get(H, e["src"][2]))
+        q, g = (quant_nvfp4 if e["fmt"] == "nvfp4_t16x64" else quant_fp8)(w, e["shape"][0])
+        e["global_scale"] = g; return q
     if e["fmt"] == "nvfp4_t16x64":
         w, sc = S.get(H, e["src"][0]), S.get(H, e["src"][1])
         e["global_scale"] = scalar(S.get(H, e["src"][2]))
@@ -185,7 +250,11 @@ def verify(hf_dir, out, n=200, seed=0):
     mm = np.memmap(out, np.uint8, "r"); ok = 0
     for e in pick:
         raw = mm[e["offset"]:e["offset"] + e["nbytes"]]
-        if e["fmt"] == "nvfp4_t16x64":
+        if "requant" in e:
+            src = np.asarray(S.get(H, e["name"])); ref = e4m3_to_f32(src) * np.float32(scalar(S.get(H, e["name"][:-7] + ".weight_scale"))) if e["requant"] == "f8_e4m3" else bf16_to_f32(src)
+            got = dequant(raw.tobytes(), e); rel = float(np.sqrt(((got - ref) ** 2).mean() / (ref ** 2).mean()))
+            print(f"  requant {e['name']} {e['requant']}->{e['fmt']} rel_rms_err={rel:.4f}"); assert rel < 0.2
+        elif e["fmt"] == "nvfp4_t16x64":
             N, K = e["shape"]; base = e["name"][:-7]
             w = np.asarray(S.get(H, e["name"])); sc = np.asarray(S.get(H, base + ".weight_scale"))
             g = scalar(S.get(H, base + ".weight_scale_2"))
@@ -211,6 +280,8 @@ def selftest():
             T[b + ".input_scale"] = ("F32", np.array(1.5, np.float32))
     T["language_model.backbone.layers.0.mixer.in_proj.weight"] = ("F8_E4M3", rng.integers(0, 0x7e, (64, 128), dtype=np.uint8))
     T["language_model.backbone.layers.0.mixer.in_proj.weight_scale"] = ("F32", np.array(0.25, np.float32))
+    T["language_model.backbone.layers.0.mixer.out_proj.weight"] = ("F8_E4M3", rng.integers(0, 0x7e, (64, 128), dtype=np.uint8) | (rng.integers(0, 2, (64, 128), dtype=np.uint8) << 7))
+    T["language_model.backbone.layers.0.mixer.out_proj.weight_scale"] = ("F32", np.array(0.5, np.float32))
     T["language_model.backbone.norm_f.weight"] = ("BF16", rng.integers(0, 65535, (4096,), dtype=np.uint16))
     d = tempfile.mkdtemp(dir=os.environ.get("TMPDIR")); names = sorted(T)
     # write two shards to exercise cross-shard grouping
@@ -221,6 +292,9 @@ def selftest():
         hj = json.dumps(hdr).encode()
         with open(f"{d}/model-0000{si+1}-of-00002.safetensors", "wb") as f: f.write(struct.pack("<Q", len(hj)) + hj + b"".join(blobs))
     global HDR_DIR; HDR_DIR = d + "/noheaders"
+    global RULES; RULES = [(r"out_proj", "nvfp4_t16x64")]
+    # encoders: exact on representable values
+    assert np.array_equal(enc_e4m3(E4M3_VALS[:127]), np.arange(127, dtype=np.uint8)); assert np.array_equal(FP4_LUT[enc_fp4(FP4_LUT)], FP4_LUT)
     out = d + "/model.bin"; convert(d, out); verify(d, out, 100)
     man = json.load(open(out + ".manifest.json"))
     assert all(s[0] % PAGE == 0 for s in man["expert_spans"].values())

@@ -19,7 +19,7 @@ from mlx_lm.models import nemotron_h
 from mlx_lm.models.switch_layers import QuantizedSwitchLinear
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODEL = os.path.join(ROOT, "models/nemotron-nvfp4")
+MODEL = os.environ.get("NEMO_MODEL", os.path.join(ROOT, "models/nemotron-nvfp4"))
 FP4_GS = 448.0 * 6.0
 DT = {"BF16": mx.bfloat16, "F32": mx.float32}
 
@@ -85,6 +85,9 @@ def build(fp8="bf16", model_dir=MODEL, n_layers=None):
     cfg = json.load(open(os.path.join(model_dir, "config.json")))["llm_config"]
     if n_layers:  # truncated model for layer-by-layer validation against ref/np_ref.py
         cfg = dict(cfg, layers_block_type=cfg["layers_block_type"][:n_layers])
+    tsl = cfg.get("time_step_limit")  # config encodes inf as {"__float__": "Infinity"}
+    if tsl:
+        cfg = dict(cfg, time_step_limit=tuple(float(v["__float__"]) if isinstance(v, dict) else float(v) for v in tsl))
     args = nemotron_h.ModelArgs.from_dict(cfg)
     model = nemotron_h.Model(args)
     r = Reader(model_dir)
