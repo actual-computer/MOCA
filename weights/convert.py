@@ -1,15 +1,28 @@
-"""Convert HF NVFP4 safetensors -> single page-aligned .bin + manifest.json (layout: weights/LAYOUT.md).
+"""Streaming HF safetensors -> single page-aligned model.bin + manifest (layout: weights/LAYOUT.md v2).
 
-Usage: uv run --python 3.13 --with numpy weights/convert.py <hf_dir> <out.bin>
-       uv run --python 3.13 --with numpy weights/convert.py --selftest
+The output layout is planned from shard *headers only* (weights/headers/ or the local shards), so
+the file is preallocated (sparse) and each tensor is written at a fixed offset with pwrite. Shards
+are converted as they land; a sidecar `<out>.done` records finished tensors, so runs resume.
+Memory is bounded by the largest single tensor (~1 GB bf16 embeddings), not the checkpoint.
+
+Usage:
+  uv run --python 3.13 --with numpy weights/convert.py plan    <hf_dir> <out.bin>   # manifest only
+  uv run --python 3.13 --with numpy weights/convert.py convert <hf_dir> <out.bin>   # available shards
+  uv run --python 3.13 --with numpy weights/convert.py verify  <hf_dir> <out.bin> [n]
+  uv run --python 3.13 --with numpy weights/convert.py --selftest
 """
 import json, struct, sys, os, glob, re
 import numpy as np
 
-PAGE = 16384          # macOS arm64 page
-TR, TK = 16, 64       # tile: 16 rows x 64 K-elements
-GROUP = 16            # NVFP4 scale group along K
+PAGE = 16384
+TR, TK = 16, 64
+GROUP = 16
 FP4_LUT = np.array([0, .5, 1, 1.5, 2, 3, 4, 6, -0., -.5, -1, -1.5, -2, -3, -4, -6], np.float32)
+DT = {"U8": np.uint8, "F8_E4M3": np.uint8, "F32": np.float32, "BF16": np.uint16, "F16": np.float16,
+      "I8": np.int8, "I64": np.int64}
+SIDE = (".weight_scale", ".weight_scale_2", ".input_scale", ".k_scale", ".v_scale")
+EXPERT_RE = re.compile(r"(.*\.experts)\.(\d+)\.(.*)")
+HDR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headers")
 
 
 def e4m3_to_f32(b):
@@ -19,29 +32,42 @@ def e4m3_to_f32(b):
     return (s * v).astype(np.float32)
 
 
-def read_safetensors(path):
+def natkey(n):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", n)]
+
+
+# ---------------- headers ----------------
+def shard_header(path):
     with open(path, "rb") as f:
-        n = struct.unpack("<Q", f.read(8))[0]; hdr = json.loads(f.read(n))
-    base = 8 + n; mm = np.memmap(path, np.uint8, "r")
-    dt = {"U8": np.uint8, "F8_E4M3": np.uint8, "F32": np.float32, "BF16": np.uint16, "F16": np.float16, "I8": np.int8}
+        n = struct.unpack("<Q", f.read(8))[0]; return json.loads(f.read(n)), 8 + n
+
+
+def load_headers(hf_dir):
+    """name -> dict(shard, dtype, shape, a, b). Prefers local complete shards, falls back to fetched headers."""
     out = {}
-    for k, v in hdr.items():
-        if k == "__metadata__": continue
-        a, b = v["data_offsets"]
-        out[k] = (mm[base + a:base + b].view(dt[v["dtype"]]).reshape(v["shape"]), v["dtype"])
+    files = sorted(glob.glob(os.path.join(HDR_DIR, "model-*.json")))
+    if files:
+        for p in files:
+            shard = os.path.basename(p)[:-5]
+            for k, v in json.load(open(p)).items():
+                if k != "__metadata__": out[k] = dict(shard=shard, dtype=v["dtype"], shape=v["shape"], a=v["data_offsets"][0], b=v["data_offsets"][1])
+    else:
+        for p in sorted(glob.glob(os.path.join(hf_dir, "*.safetensors"))):
+            h, _ = shard_header(p)
+            for k, v in h.items():
+                if k != "__metadata__": out[k] = dict(shard=os.path.basename(p), dtype=v["dtype"], shape=v["shape"], a=v["data_offsets"][0], b=v["data_offsets"][1])
     return out
 
 
+# ---------------- packing ----------------
 def pack_nvfp4(w_u8, scale_u8):
-    """w_u8: [N, K/2] (low nibble = even k), scale_u8: [N, K/16] e4m3 -> tiled bytes.
-    Tile (TR x TK) = 512 B nibbles (row-major within tile, rows of 32 B) followed by 64 B scales
-    (row-major [16 rows][4 groups]). Tiles ordered K-fastest within a row-tile (one row-tile = contiguous stream)."""
+    """w_u8 [N,K/2] (low nibble = even k), scale_u8 [N,K/16] e4m3 -> 576 B tiles, K-fastest per 16-row block."""
     N, Kh = w_u8.shape; K = Kh * 2
-    assert N % TR == 0 and K % TK == 0, (N, K)
+    assert N % TR == 0 and K % TK == 0 and scale_u8.shape == (N, K // GROUP), (N, K, scale_u8.shape)
     nt, kt = N // TR, K // TK
     w = w_u8.reshape(nt, TR, kt, TK // 2).transpose(0, 2, 1, 3).reshape(nt, kt, TR * TK // 2)
     s = scale_u8.reshape(nt, TR, kt, TK // GROUP).transpose(0, 2, 1, 3).reshape(nt, kt, TR * TK // GROUP)
-    return np.ascontiguousarray(np.concatenate([w, s], axis=2)).tobytes()
+    return np.concatenate([w, s], axis=2)
 
 
 def unpack_dequant(buf, N, K, gscale):
@@ -50,75 +76,163 @@ def unpack_dequant(buf, N, K, gscale):
     w = t[:, :, :512].reshape(nt, kt, TR, TK // 2).transpose(0, 2, 1, 3).reshape(N, K // 2)
     s = t[:, :, 512:].reshape(nt, kt, TR, TK // GROUP).transpose(0, 2, 1, 3).reshape(N, K // GROUP)
     vals = np.stack([FP4_LUT[w & 0xF], FP4_LUT[w >> 4]], -1).reshape(N, K)
-    return vals * np.repeat(e4m3_to_f32(s), GROUP, 1) * gscale
+    return vals * np.repeat(e4m3_to_f32(s), GROUP, 1) * np.float32(gscale)
 
 
-EXPERT_RE = re.compile(r"(.*\.experts)\.(\d+)\.(.*)")
-
-
-def convert(tensors, out_path):
-    """tensors: name -> (array, dtype). Groups NVFP4 triples (weight, weight_scale, weight_scale_2)."""
-    entries, blobs = [], []
-    names = sorted(tensors, key=lambda n: (EXPERT_RE.sub(lambda m: f"{m[1]}.{int(m[2]):05d}.{m[3]}", n)))
-    done = set()
-    for n in names:
-        if n in done or n.endswith((".weight_scale", ".weight_scale_2", ".input_scale")): continue
-        a, dt = tensors[n]; base = n[:-len(".weight")] if n.endswith(".weight") else None
-        if base and dt == "U8" and base + ".weight_scale" in tensors:
-            sc = tensors[base + ".weight_scale"][0]; g2 = float(np.asarray(tensors[base + ".weight_scale_2"][0]).reshape(-1)[0]) if base + ".weight_scale_2" in tensors else 1.0
-            N, K = a.shape[0], a.shape[1] * 2
-            e = dict(name=n, fmt="nvfp4_t16x64", shape=[N, K], global_scale=g2)
-            blobs.append(pack_nvfp4(np.asarray(a), np.asarray(sc).view(np.uint8)))
-            done |= {base + s for s in (".weight_scale", ".weight_scale_2", ".input_scale")}
+# ---------------- plan ----------------
+def plan(H):
+    """Build manifest entries (with offsets) from headers alone."""
+    ents = []
+    for n in sorted(H, key=natkey):
+        h = H[n]
+        if n.endswith(SIDE): continue  # folded into the owning weight's entry
+        base = n[:-7] if n.endswith(".weight") else None
+        e = dict(name=n, shape=list(h["shape"]), src=[n])
+        if base and h["dtype"] == "U8" and base + ".weight_scale" in H:
+            N, K = h["shape"][0], h["shape"][1] * 2
+            e.update(fmt="nvfp4_t16x64", shape=[N, K], nbytes=N * K // 2 + N * K // GROUP,
+                     src=[n, base + ".weight_scale", base + ".weight_scale_2"])
+            if base + ".input_scale" in H: e["src"].append(base + ".input_scale")
+        elif base and h["dtype"] == "F8_E4M3":
+            e.update(fmt="f8_e4m3", nbytes=h["b"] - h["a"])
+            if base + ".weight_scale" in H: e["src"].append(base + ".weight_scale")
+            if base + ".input_scale" in H: e["src"].append(base + ".input_scale")
         else:
-            e = dict(name=n, fmt=dt.lower(), shape=list(a.shape)); blobs.append(np.ascontiguousarray(a).tobytes())
+            e.update(fmt=h["dtype"].lower(), nbytes=h["b"] - h["a"])
         m = EXPERT_RE.match(n)
         if m: e["expert"] = [m[1], int(m[2])]
-        entries.append(e)
-    off = 0
-    with open(out_path, "wb") as f:
-        prev_expert = None
-        for e, b in zip(entries, blobs):
-            key = tuple(e.get("expert", [None, None]))
-            # page-align every tensor that starts a new expert or is non-expert; tensors inside one expert are 64B-aligned & contiguous
-            align = 64 if (key[0] and key == prev_expert) else PAGE
-            pad = (-off) % align; f.write(b"\0" * pad); off += pad
-            e["offset"], e["nbytes"] = off, len(b); f.write(b); off += len(b); prev_expert = key
-        f.write(b"\0" * ((-off) % PAGE)); off += (-off) % PAGE
-    experts = {}
-    for e in entries:
+        ents.append(e)
+    # order: keep natural name order but make each expert contiguous: [.experts.E.down, .experts.E.up] already adjacent
+    ents.sort(key=lambda e: natkey(EXPERT_RE.sub(lambda m: f"{m[1]}.{int(m[2]):05d}.{m[3]}", e["name"])))
+    off, prev = 0, None
+    for e in ents:
+        key = tuple(e.get("expert", [None, None]))
+        align = 64 if (key[0] and key == prev) else PAGE
+        off += (-off) % align; e["offset"] = off; off += e["nbytes"]; prev = key
+    off += (-off) % PAGE
+    spans = {}
+    for e in ents:
         if "expert" in e:
-            k = f"{e['expert'][0]}.{e['expert'][1]}"; r = experts.setdefault(k, [e["offset"], 0]); r[1] = e["offset"] + e["nbytes"] - r[0]
-    json.dump(dict(version=1, page=PAGE, tile=[TR, TK], tensors=entries, expert_spans=experts, total_bytes=off),
-              open(out_path + ".manifest.json", "w"), indent=1)
-    return entries
+            k = f"{e['expert'][0]}.{e['expert'][1]}"; r = spans.setdefault(k, [e["offset"], 0]); r[1] = e["offset"] + e["nbytes"] - r[0]
+    return ents, spans, off
+
+
+def write_manifest(out, ents, spans, total):
+    man = dict(version=2, page=PAGE, tile=[TR, TK], total_bytes=total, expert_spans=spans,
+               tensors=[{k: v for k, v in e.items() if k != "src"} for e in ents])
+    tmp = out + ".manifest.json.tmp"; json.dump(man, open(tmp, "w"), indent=0); os.replace(tmp, out + ".manifest.json")
+
+
+# ---------------- convert ----------------
+class Shards:
+    def __init__(self, hf_dir): self.dir, self.mm, self.base = hf_dir, {}, {}
+    def ready(self, shard):
+        p = os.path.join(self.dir, shard); return os.path.exists(p)  # hf moves complete files into place atomically
+    def get(self, H, n):
+        h = H[n]; s = h["shard"]
+        if s not in self.mm:
+            p = os.path.join(self.dir, s); _, base = shard_header(p)
+            self.mm[s] = np.memmap(p, np.uint8, "r"); self.base[s] = base
+        b = self.base[s]
+        return self.mm[s][b + h["a"]:b + h["b"]].view(DT[h["dtype"]]).reshape(h["shape"])
+    def drop(self): self.mm.clear()
+
+
+def scalar(a): return float(np.asarray(a, np.float32).reshape(-1)[0])
+
+
+def encode(e, H, S):
+    if e["fmt"] == "nvfp4_t16x64":
+        w, sc = S.get(H, e["src"][0]), S.get(H, e["src"][1])
+        e["global_scale"] = scalar(S.get(H, e["src"][2]))
+        if len(e["src"]) > 3: e["input_scale"] = scalar(S.get(H, e["src"][3]))
+        return pack_nvfp4(np.asarray(w), np.asarray(sc))
+    if e["fmt"] == "f8_e4m3":
+        if len(e["src"]) > 1: e["global_scale"] = scalar(S.get(H, e["src"][1]))
+        if len(e["src"]) > 2: e["input_scale"] = scalar(S.get(H, e["src"][2]))
+        return S.get(H, e["src"][0])
+    return S.get(H, e["src"][0])
+
+
+def convert(hf_dir, out, H=None):
+    H = H or load_headers(hf_dir); ents, spans, total = plan(H); S = Shards(hf_dir)
+    donef = out + ".done"; done = json.load(open(donef)) if os.path.exists(donef) else {}
+    fd = os.open(out, os.O_RDWR | os.O_CREAT, 0o644)
+    if os.fstat(fd).st_size != total: os.ftruncate(fd, total)
+    nnew = 0; pending = 0
+    for e in ents:
+        if e["name"] in done: e.update(done[e["name"]]); continue
+        if not all(S.ready(H[s]["shard"]) for s in e["src"]): pending += 1; continue
+        b = encode(e, H, S); mv = memoryview(np.ascontiguousarray(b)).cast("B")
+        assert len(mv) == e["nbytes"], (e["name"], len(mv), e["nbytes"])
+        os.pwrite(fd, mv, e["offset"]); del b, mv
+        done[e["name"]] = {k: e[k] for k in ("global_scale", "input_scale") if k in e}; nnew += 1
+        if nnew % 2000 == 0:
+            json.dump(done, open(donef, "w")); S.drop()
+    os.fsync(fd); os.close(fd); json.dump(done, open(donef, "w"))
+    write_manifest(out, ents, spans, total)
+    print(f"converted {nnew} new, {len(done)}/{len(ents)} done, {pending} pending (shards not yet downloaded); total {total/1e9:.3f} GB")
+    return ents, pending
+
+
+def verify(hf_dir, out, n=200, seed=0):
+    """Round trip on real tensors: dequant from model.bin vs dequant straight from the HF shard."""
+    H = load_headers(hf_dir); man = json.load(open(out + ".manifest.json")); S = Shards(hf_dir)
+    done = json.load(open(out + ".done"))
+    cand = [e for e in man["tensors"] if e["name"] in done]
+    rng = np.random.default_rng(seed); pick = [cand[i] for i in rng.choice(len(cand), min(n, len(cand)), replace=False)]
+    seen = {e["name"] for e in pick}; pick += [e for e in cand if e["fmt"] != "nvfp4_t16x64" and e["name"] not in seen][:20]
+    mm = np.memmap(out, np.uint8, "r"); ok = 0
+    for e in pick:
+        raw = mm[e["offset"]:e["offset"] + e["nbytes"]]
+        if e["fmt"] == "nvfp4_t16x64":
+            N, K = e["shape"]; base = e["name"][:-7]
+            w = np.asarray(S.get(H, e["name"])); sc = np.asarray(S.get(H, base + ".weight_scale"))
+            g = scalar(S.get(H, base + ".weight_scale_2"))
+            ref = np.stack([FP4_LUT[w & 0xF], FP4_LUT[w >> 4]], -1).reshape(N, K) * np.repeat(e4m3_to_f32(sc), GROUP, 1) * np.float32(g)
+            got = unpack_dequant(raw.tobytes(), N, K, e["global_scale"])
+            assert np.array_equal(ref, got), e["name"]
+        else:
+            assert raw.tobytes() == np.asarray(S.get(H, e["name"])).tobytes(), e["name"]
+            if e["fmt"] == "f8_e4m3": assert e["global_scale"] == scalar(S.get(H, e["name"][:-7] + ".weight_scale"))
+        ok += 1
+    print(f"verify OK: {ok} tensors bit-exact ({sum(e['fmt']=='nvfp4_t16x64' for e in pick)} nvfp4 dequant-equal)")
 
 
 def selftest():
+    import tempfile
     rng = np.random.default_rng(0); T = {}
     for ex in range(3):
-        for p, (N, K) in {"up_proj": (128, 256), "down_proj": (256, 128)}.items():
-            b = f"model.layers.0.mixer.experts.{ex}.{p}"
-            T[b + ".weight"] = (rng.integers(0, 256, (N, K // 2), dtype=np.uint8), "U8")
-            T[b + ".weight_scale"] = (rng.integers(0x20, 0x50, (N, K // 16), dtype=np.uint8), "F8_E4M3")
-            T[b + ".weight_scale_2"] = (np.array([0.01], np.float32), "F32")
-    T["model.norm.weight"] = (rng.standard_normal(64).astype(np.float32), "F32")
-    out = os.environ.get("TMPDIR", "/tmp") + "/selftest.bin"; ents = convert(T, out)
-    mm = np.memmap(out, np.uint8, "r")
-    for e in ents:
-        if e["fmt"] != "nvfp4_t16x64": continue
-        b = e["name"][:-7]; N, K = e["shape"]
-        ref = np.stack([FP4_LUT[T[b + ".weight"][0] & 0xF], FP4_LUT[T[b + ".weight"][0] >> 4]], -1).reshape(N, K)
-        ref = ref * np.repeat(e4m3_to_f32(T[b + ".weight_scale"][0]), 16, 1) * 0.01
-        got = unpack_dequant(mm[e["offset"]:e["offset"] + e["nbytes"]].tobytes(), N, K, e["global_scale"])
-        assert np.array_equal(ref, got), e["name"]
+        for p, (N, K) in {"up_proj": (2688, 1024), "down_proj": (1024, 2688)}.items():
+            b = f"language_model.backbone.layers.1.mixer.experts.{ex}.{p}"
+            T[b + ".weight"] = ("U8", rng.integers(0, 256, (N, K // 2), dtype=np.uint8))
+            T[b + ".weight_scale"] = ("F8_E4M3", rng.integers(0x20, 0x50, (N, K // 16), dtype=np.uint8))
+            T[b + ".weight_scale_2"] = ("F32", np.array(0.01, np.float32))
+            T[b + ".input_scale"] = ("F32", np.array(1.5, np.float32))
+    T["language_model.backbone.layers.0.mixer.in_proj.weight"] = ("F8_E4M3", rng.integers(0, 0x7e, (64, 128), dtype=np.uint8))
+    T["language_model.backbone.layers.0.mixer.in_proj.weight_scale"] = ("F32", np.array(0.25, np.float32))
+    T["language_model.backbone.norm_f.weight"] = ("BF16", rng.integers(0, 65535, (4096,), dtype=np.uint16))
+    d = tempfile.mkdtemp(dir=os.environ.get("TMPDIR")); names = sorted(T)
+    # write two shards to exercise cross-shard grouping
+    for si, part in enumerate([names[::2], names[1::2]]):
+        hdr, off, blobs = {}, 0, []
+        for k in part:
+            dt, a = T[k]; bb = a.tobytes(); hdr[k] = dict(dtype=dt, shape=list(a.shape), data_offsets=[off, off + len(bb)]); off += len(bb); blobs.append(bb)
+        hj = json.dumps(hdr).encode()
+        with open(f"{d}/model-0000{si+1}-of-00002.safetensors", "wb") as f: f.write(struct.pack("<Q", len(hj)) + hj + b"".join(blobs))
+    global HDR_DIR; HDR_DIR = d + "/noheaders"
+    out = d + "/model.bin"; convert(d, out); verify(d, out, 100)
     man = json.load(open(out + ".manifest.json"))
-    spans = sorted(man["expert_spans"].values()); assert all(s[0] % PAGE == 0 for s in spans)
-    print("selftest OK:", len(ents), "tensors,", man["total_bytes"], "bytes, expert spans", spans)
+    assert all(s[0] % PAGE == 0 for s in man["expert_spans"].values())
+    fp8 = [e for e in man["tensors"] if e["fmt"] == "f8_e4m3"][0]; assert fp8["global_scale"] == 0.25
+    print("selftest OK:", len(man["tensors"]), "tensors,", man["total_bytes"], "bytes")
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--selftest": selftest(); sys.exit()
-    T = {}
-    for p in sorted(glob.glob(os.path.join(sys.argv[1], "*.safetensors"))): T.update(read_safetensors(p))
-    ents = convert(T, sys.argv[2]); print(len(ents), "tensors written to", sys.argv[2])
+    a = sys.argv[1:]
+    if a[0] == "--selftest": selftest()
+    elif a[0] == "plan":
+        H = load_headers(a[1]); ents, spans, total = plan(H); write_manifest(a[2], ents, spans, total)
+        print(len(ents), "tensors planned,", len(spans), "experts,", f"{total/1e9:.3f} GB")
+    elif a[0] == "convert": convert(a[1], a[2])
+    elif a[0] == "verify": verify(a[1], a[2], int(a[3]) if len(a) > 3 else 200)
