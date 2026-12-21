@@ -1,7 +1,7 @@
 // Decode GEMV for NVFP4 weights in D's `nvfp4_t16x64` layout (weights/LAYOUT.md), NEON.
 //
 // void nm5_gemv_nvfp4_t16(const uint8_t *W, const int8_t *xq, const float *xs, float gscale,
-//                         float *y, size_t ntiles, size_t K)
+//                         float *y, size_t ntiles, size_t K, int acc)   acc!=0: y += result
 //
 // Per 16-row tile, per 64-wide K chunk (576 B): 16 rows x 32 B nibbles, then 64 B e4m3 scales.
 // Math: E2M1 nibble -> 2*value as int8 via TBL; activations are int8 (per-64 scale xs),
@@ -78,7 +78,8 @@ _nm5_gemv_nvfp4_t16:
     fmov    s1, #0.5
     fmul    s0, s0, s1
     fmov    w13, s0                         // 0.5 * gscale
-    lsr     x6, x5, #6                      // chunks per tile
+    mov     x15, x6                         // acc flag
+    lsr     x14, x5, #6                     // chunks per tile
 1:  // tile loop
     movi    v0.4s, #0
     movi    v1.4s, #0
@@ -86,7 +87,7 @@ _nm5_gemv_nvfp4_t16:
     movi    v3.4s, #0
     mov     x10, x1
     mov     x11, x2
-    mov     x12, x6
+    mov     x12, x14
 2:  // chunk loop
     ld1     {v16.16b-v19.16b}, [x10], #64
     ldr     s28, [x11], #4
@@ -103,7 +104,13 @@ _nm5_gemv_nvfp4_t16:
     fmul    v1.4s, v1.4s, v4.4s
     fmul    v2.4s, v2.4s, v4.4s
     fmul    v3.4s, v3.4s, v4.4s
-    st1     {v0.4s-v3.4s}, [x3], #64
+    cbz     x15, 3f
+    ld1     {v4.4s-v7.4s}, [x3]
+    fadd    v0.4s, v0.4s, v4.4s
+    fadd    v1.4s, v1.4s, v5.4s
+    fadd    v2.4s, v2.4s, v6.4s
+    fadd    v3.4s, v3.4s, v7.4s
+3:  st1     {v0.4s-v3.4s}, [x3], #64
     subs    x4, x4, #1
     b.ne    1b
     ldp     d10, d11, [sp, #16]
