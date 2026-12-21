@@ -13,12 +13,11 @@
 .p2align 4
 
 .macro CVT16 src, lo, hi
-    shll    v\lo\().8h, v\src\().8b, #8
-    shll2   v\hi\().8h, v\src\().16b, #8
-    sshr    v\lo\().8h, v\lo\().8h, #1
-    sshr    v\hi\().8h, v\hi\().8h, #1
-    bic     v\lo\().8h, #0x40, lsl #8
-    bic     v\hi\().8h, #0x40, lsl #8
+    sshr    v\hi\().16b, v\src\().16b, #1        // s s b6..b1
+    shl     v\lo\().16b, v\src\().16b, #7        // b0 0000000
+    and     v\hi\().16b, v\hi\().16b, v15.16b    // clear bit 6 -> fp16 high byte
+    zip2    v\src\().16b, v\lo\().16b, v\hi\().16b // weights 8..15 (src is dead after this)
+    zip1    v\lo\().16b, v\lo\().16b, v\hi\().16b  // weights 0..7
 .endm
 .macro MAC lo, hi, a, b, xa, xb
     fmlal   v\a\().4s, v\lo\().4h, v\xa\().4h
@@ -41,6 +40,7 @@ _nm5_gemv_fp8:
     mov     w9, #0x43800000                 // 256.0f
     fmov    s1, w9
     fmul    s31, s0, s1                     // v31.s[0] = scale * 256
+    movi    v15.16b, #0xbf
 1:  // 4-row pass
     add     x6, x0, x5
     add     x7, x6, x5
@@ -68,20 +68,20 @@ _nm5_gemv_fp8:
     prfm    pldl1strm, [x8, #1024]
     CVT16   20, 28, 29
     CVT16   22, 30, 8
-    MAC     28, 29, 0, 1, 16, 17
+    MAC     28, 20, 0, 1, 16, 17
     CVT16   24, 9, 10
-    MAC     30, 8, 2, 3, 16, 17
+    MAC     30, 22, 2, 3, 16, 17
     CVT16   26, 11, 12
-    MAC     9, 10, 4, 5, 16, 17
+    MAC     9, 24, 4, 5, 16, 17
     CVT16   21, 28, 29
-    MAC     11, 12, 6, 7, 16, 17
+    MAC     11, 26, 6, 7, 16, 17
     CVT16   23, 30, 8
-    MAC     28, 29, 0, 1, 18, 19
+    MAC     28, 21, 0, 1, 18, 19
     CVT16   25, 9, 10
-    MAC     30, 8, 2, 3, 18, 19
+    MAC     30, 23, 2, 3, 18, 19
     CVT16   27, 11, 12
-    MAC     9, 10, 4, 5, 18, 19
-    MAC     11, 12, 6, 7, 18, 19
+    MAC     9, 25, 4, 5, 18, 19
+    MAC     11, 27, 6, 7, 18, 19
     subs    x11, x11, #1
     b.ne    2b
     fadd    v0.4s, v0.4s, v1.4s

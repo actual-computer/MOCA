@@ -248,22 +248,19 @@ void nm5_kv_append_f16(uint16_t *Kc, uint16_t *Vc, size_t t, const float *k, con
         V[(t / 2) * D * 2 + d * 2 + (t & 1)] = (__fp16)v[d];
     }
 }
-size_t nm5_attn_scratch_floats(size_t T) { size_t Tp = (T + 15) & ~(size_t)15; return 16 * Tp + 8 * Tp + 64 * 16; }
+size_t nm5_attn_scratch_floats(size_t T) { size_t Tp = (T + 15) & ~(size_t)15; return 16 * Tp + 8 * Tp + 64 * 16 + 16; }
 void nm5_attn_decode_f16(const float *q, const uint16_t *Kc, const uint16_t *Vc, size_t T, size_t D, float scale,
                          float *scratch, float *out) {
     size_t Tp = (T + 15) & ~(size_t)15;
-    float *S = scratch;
-    __fp16 *Pp = (__fp16 *)(S + 16 * Tp), *Qp = (__fp16 *)(S + 24 * Tp);
+    float *St = scratch, *inv = St + 16 * Tp + 8 * Tp + 64 * 16;
+    __fp16 *Pp = (__fp16 *)(St + 16 * Tp), *Qp = (__fp16 *)(St + 24 * Tp);
     for (size_t r = 0; r < 16; r++)
         for (size_t d = 0; d < D; d++) Qp[(d / 2) * 32 + r * 2 + (d & 1)] = (__fp16)(q[r * D + d] * scale);
-    nm5_attn_scores_sme((const uint16_t *)Qp, Kc, Tp, D, S, Tp);
-    for (size_t r = 0; r < 16; r++) {
-        float *row = S + r * Tp;
-        for (size_t t = T; t < Tp; t++) row[t] = -1e30f;
-        nm5_softmax_f32(row, Tp);
-        for (size_t t = 0; t < Tp; t++) Pp[(t / 2) * 32 + r * 2 + (t & 1)] = (__fp16)row[t];
-    }
+    nm5_attn_scores_sme((const uint16_t *)Qp, Kc, Tp, D, St);
+    for (size_t t = T; t < Tp; t++) for (int r = 0; r < 16; r++) St[t * 16 + r] = -1e30f;
+    nm5_attn_softmax_pack(St, Tp, (uint16_t *)Pp, inv);
     nm5_attn_pv_sme((const uint16_t *)Pp, Vc, Tp, D, out);
+    for (size_t r = 0; r < 16; r++) nm5_scale_f32(out + r * D, inv[r], D);
 }
 
 // ---------------- Mamba-2 decode step ----------------
@@ -280,4 +277,56 @@ void nm5_ssm_step_f32(float *h, const float *x, const float *B, const float *C, 
                       const float *D, float *y, size_t H, size_t P, size_t S, size_t G) {
     ssm_t a = {h, x, B, C, dt, A, D, y, P, S, H / G};
     nm5_parallel_for(ssm_task, &a, H, auto_grain(H));
+}
+
+// ---------------- BF16 GEMV ----------------
+typedef struct { const uint16_t *W; const uint16_t *xb; float s; float *y; size_t K; } gvb_t;
+static void gvb_task(void *c, size_t i0, size_t i1, int tid) {
+    (void)tid; gvb_t *a = c;
+    nm5_gemv_bf16(a->W + 4 * i0 * a->K, a->xb, a->s, a->y + 4 * i0, 4 * (i1 - i0), a->K, 0);
+}
+void nm5_mt_gemv_bf16(const uint16_t *W, const float *x, float s, float *y, size_t N, size_t K) {
+    static void *bb; static size_t cb;
+    uint16_t *xb = grow(&bb, &cb, K * 2);
+    nm5_f32_to_bf16(x, xb, K);
+    gvb_t a = {W, xb, s, y, K};
+    nm5_parallel_for(gvb_task, &a, N / 4, auto_grain(N / 4));
+}
+
+// ---------------- adapters for engine/engine.h gemm_fn (single-threaded over rows [n0,n1)) ----------------
+// y[m*ldy + n] = scale * sum_k x[m*K+k] W[n,k]. Engine splits n across its threads.
+// Prefill (M >= 32) should call nm5_mt_gemm_nvfp4 / nm5_mt_gemm_f32 instead (SME, pool-threaded).
+static _Thread_local void *tl_b0, *tl_b1; static _Thread_local size_t tl_c0, tl_c1;
+static float dot_tail_fp8(const uint8_t *w, const float *x, int K) {
+    float a = 0;
+    for (int k = 0; k < K; k++) { uint8_t b = w[k]; int e = (b >> 3) & 15, mm = b & 7;
+        float v = e ? ldexpf(1.f + mm / 8.f, e - 7) : ldexpf(mm / 8.f, -6); a += ((b & 0x80) ? -v : v) * x[k]; }
+    return a;
+}
+void nm5_ks_nvfp4(const uint8_t *W, int N, int K, float sc, const float *x, int M, float *y, int ldy, int n0, int n1) {
+    (void)N; size_t per = (size_t)K / 64 * 576;
+    int8_t *xq = grow(&tl_b0, &tl_c0, K); float *xs = grow(&tl_b1, &tl_c1, K / 64 * 4);
+    for (int m = 0; m < M; m++) {
+        nm5_quant_act_q8(x + (size_t)m * K, xq, xs, K);
+        nm5_gemv_nvfp4_t16(W + (size_t)(n0 / 16) * per, xq, xs, sc, y + (size_t)m * ldy + n0, (n1 - n0) / 16, K, 0);
+    }
+}
+void nm5_ks_fp8(const uint8_t *W, int N, int K, float sc, const float *x, int M, float *y, int ldy, int n0, int n1) {
+    (void)N; uint16_t *xh = grow(&tl_b0, &tl_c0, (size_t)K * 2); int n4 = n0 + ((n1 - n0) & ~3);
+    for (int m = 0; m < M; m++) {
+        const float *xm = x + (size_t)m * K; float *ym = y + (size_t)m * ldy;
+        nm5_f32_to_f16(xm, xh, K);
+        if (n4 > n0) nm5_gemv_fp8(W + (size_t)n0 * K, xh, sc, ym + n0, n4 - n0, K, 0);
+        for (int n = n4; n < n1; n++) ym[n] = dot_tail_fp8(W + (size_t)n * K, xm, K) * sc;
+    }
+}
+void nm5_ks_bf16(const uint8_t *W8, int N, int K, float sc, const float *x, int M, float *y, int ldy, int n0, int n1) {
+    (void)N; const uint16_t *W = (const uint16_t *)W8; uint16_t *xb = grow(&tl_b0, &tl_c0, (size_t)K * 2);
+    int n4 = n0 + ((n1 - n0) & ~3);
+    for (int m = 0; m < M; m++) {
+        const float *xm = x + (size_t)m * K; float *ym = y + (size_t)m * ldy;
+        nm5_f32_to_bf16(xm, xb, K);
+        if (n4 > n0) nm5_gemv_bf16(W + (size_t)n0 * K, xb, sc, ym + n0, n4 - n0, K, 0);
+        for (int n = n4; n < n1; n++) { float a = 0; for (int k = 0; k < K; k++) { uint32_t u = (uint32_t)W[(size_t)n * K + k] << 16; float f; memcpy(&f, &u, 4); a += f * xm[k]; } ym[n] = a * sc; }
+    }
 }

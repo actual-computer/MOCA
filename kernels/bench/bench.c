@@ -22,9 +22,9 @@ static int want(const char *n) { return !strcmp(only, "all") || strstr(n, only);
 // 64 distinct 4096x4096 matrices: working set 0.6 GB (nvfp4) / 1.07 GB (fp8) >> SLC => DRAM stream.
 #define NMAT 64
 static void bench_gemv(int nth, int fp8) {
-    size_t N = 4096, K = 4096, bytes = fp8 ? N * K : N / 16 * (K / 64) * 576;
-    static uint8_t *W[2][NMAT];
-    if (!W[fp8][0]) for (int i = 0; i < NMAT; i++) { W[fp8][i] = aligned_alloc(16384, bytes); fill(W[fp8][i], bytes, !fp8); }
+    size_t N = 4096, K = 4096, bytes = fp8 == 2 ? N * K * 2 : fp8 ? N * K : N / 16 * (K / 64) * 576;
+    static uint8_t *W[3][NMAT];
+    if (!W[fp8][0]) for (int i = 0; i < NMAT; i++) { W[fp8][i] = aligned_alloc(16384, bytes); fill(W[fp8][i], bytes, !fp8); if (fp8 == 2) for (size_t j = 0; j < bytes; j += 2) W[fp8][i][j + 1] = 0x3c ^ (W[fp8][i][j + 1] & 0x83); }
     float *x = malloc(K * 4), *y = malloc(N * 4);
     for (size_t i = 0; i < K; i++) x[i] = frnd();
     nm5_pool_init(nth);
@@ -32,11 +32,11 @@ static void bench_gemv(int nth, int fp8) {
     for (int r = -1; r < reps; r++) {
         if (r == 0) t0 = now();
         for (int i = 0; i < NMAT; i++) {
-            if (fp8) nm5_mt_gemv_fp8(W[fp8][i], x, 1.f, y, N, K); else nm5_mt_gemv_nvfp4(W[fp8][i], x, 1.f, y, N, K);
+            if (fp8 == 2) nm5_mt_gemv_bf16((const uint16_t *)W[fp8][i], x, 1.f, y, N, K); else if (fp8) nm5_mt_gemv_fp8(W[fp8][i], x, 1.f, y, N, K); else nm5_mt_gemv_nvfp4(W[fp8][i], x, 1.f, y, N, K);
         }
     }
     double dt = now() - t0;
-    printf("gemv_%-6s 4096x4096 x%d  threads=%2d  %7.1f GB/s  %7.1f GFLOP/s\n", fp8 ? "fp8" : "nvfp4", NMAT, nth,
+    printf("gemv_%-6s 4096x4096 x%d  threads=%2d  %7.1f GB/s  %7.1f GFLOP/s\n", fp8 == 2 ? "bf16" : fp8 ? "fp8" : "nvfp4", NMAT, nth,
            (double)bytes * NMAT * reps / dt / 1e9, 2.0 * N * K * NMAT * reps / dt / 1e9);
     free(x); free(y);
 }
@@ -112,10 +112,12 @@ static void bench_ssm(int nth) {
 }
 
 int main(int argc, char **argv) {
+    setvbuf(stdout, 0, _IONBF, 0);
     if (argc > 1) only = argv[1];
     int ths[] = {1, 2, 4, 6, 8, 12, 16, 18};
     for (unsigned t = 0; t < 8; t++) if (want("gemv_nvfp4")) bench_gemv(ths[t], 0);
     for (unsigned t = 0; t < 8; t++) if (want("gemv_fp8")) bench_gemv(ths[t], 1);
+    for (unsigned t = 0; t < 8; t++) if (want("gemv_bf16")) bench_gemv(ths[t], 2);
     for (unsigned t = 0; t < 8; t++) if (want("moe")) bench_moe(ths[t]);
     for (unsigned t = 0; t < 8; t++) if (want("ssm")) bench_ssm(ths[t]);
     int gth[] = {1, 2, 3, 6, 12, 18};

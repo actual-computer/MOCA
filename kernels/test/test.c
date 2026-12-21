@@ -112,6 +112,20 @@ static void test_fp8(size_t N, size_t K, int acc) {
     if (!acc) { snprintf(nm, sizeof nm, "mt_gemv_fp8 N=%zu K=%zu", N, K); check(nm, relerr(y, yr, N), 1e-5); }
     free(W); free(x); free(y); free(yr); free(xh);
 }
+static void test_bf16(size_t N, size_t K) {
+    uint16_t *W = malloc(N * K * 2), *xb = malloc(K * 2); float *x = malloc(K * 4), *y = malloc(N * 4), *yr = malloc(N * 4);
+    for (size_t i = 0; i < N * K; i++) W[i] = 0x3c00 ^ (rnd() & 0x83ff);
+    for (size_t i = 0; i < K; i++) x[i] = frnd();
+    nm5_f32_to_bf16(x, xb, K);
+    for (size_t n = 0; n < N; n++) { double a = 0;
+        for (size_t k = 0; k < K; k++) { uint32_t u = (uint32_t)W[n * K + k] << 16, v = (uint32_t)xb[k] << 16; float f, g; memcpy(&f, &u, 4); memcpy(&g, &v, 4); a += (double)f * g; }
+        yr[n] = (float)(a * 0.5); }
+    nm5_gemv_bf16(W, xb, 0.5f, y, N, K, 0);
+    char nm[64]; snprintf(nm, sizeof nm, "gemv_bf16 N=%zu K=%zu", N, K); check(nm, relerr(y, yr, N), 1e-5);
+    nm5_pool_init(3); nm5_mt_gemv_bf16(W, x, 0.5f, y, N, K);
+    snprintf(nm, sizeof nm, "mt_gemv_bf16 N=%zu K=%zu", N, K); check(nm, relerr(y, yr, N), 1e-5);
+    free(W); free(xb); free(x); free(y); free(yr);
+}
 static void test_moe(void) {
     int topk = 5; size_t L = 256, I = 384, ub = I / 16 * (L / 64) * 576, db = L / 16 * (I / 64) * 576;
     uint8_t *U = malloc(ub * topk), *Dn = malloc(db * topk);
@@ -223,6 +237,7 @@ int main(void) {
     test_sgemm(2, 0); test_sgemm(64, 0); test_sgemm(1000, 0);
     test_sgemm(2, 1); test_sgemm(64, 1); test_sgemm(1000, 1);
     test_fp8(4, 32, 0); test_fp8(64, 4096, 0); test_fp8(36, 8192, 1);
+    test_bf16(4, 32); test_bf16(1024, 4096); test_bf16(512, 4096);
     test_moe();
     test_gemm_mt(0); test_gemm_mt(1); test_gemm_mt(2);
     test_elem(); test_ssm();
