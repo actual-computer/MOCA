@@ -110,7 +110,7 @@ int main(int argc, char **argv) {
 #ifdef HAVE_METAL
       if (metal_init(&m, ctx)) { fprintf(stderr, "metal init failed\n"); return 1; }
       g_metal = 1; KS.name = "metal";
-      if (spec) { fprintf(stderr, "metal backend: --spec not supported yet, disabled\n"); spec = 0; }
+      if (spec && temp > 0) { fprintf(stderr, "metal backend: --spec is greedy only, disabled\n"); spec = 0; }
 #else
       fprintf(stderr, "built without Metal (make METAL=1)\n"); return 1;
 #endif

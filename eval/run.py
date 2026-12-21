@@ -5,12 +5,13 @@ usage:
   ref/.venv/bin/python eval/run.py golden [--fp8 bf16]     # MLX baseline logits -> eval/golden/*.npz
   ref/.venv/bin/python eval/run.py check --cand DIR        # DIR/<name>.f32 = [T, V] float32 logits for the
                                                            # golden ids (engine: --dump-logits); prints gate
-Gate: top-1 agreement >= 99%, mean KL(golden||cand) <= 0.01 nats.
+Gate (CONTRACT v1.1): top-1 agreement >= 98%, mean KL(golden||cand) <= 0.005 nats.
 """
 import argparse, glob, json, os, subprocess, sys
 
 import numpy as np
 
+TOP1_MIN, KL_MAX = 0.98, 0.005   # CONTRACT §6 v1.1
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
@@ -67,7 +68,7 @@ def main():
         if rows:
             agg = {"top1_agree": float(np.mean([r["top1_agree"] for r in rows])),
                    "kl_mean": float(np.mean([r["kl_mean"] for r in rows]))}
-            agg["pass"] = agg["top1_agree"] >= 0.99 and agg["kl_mean"] <= 0.01
+            agg["pass"] = agg["top1_agree"] >= TOP1_MIN and agg["kl_mean"] <= KL_MAX
             print(json.dumps({"aggregate": agg}))
 
 

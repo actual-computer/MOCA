@@ -1,7 +1,12 @@
-// Metal decode backend (NM5_BACKEND=metal): the whole 88-layer token step on the GPU through role G's
-// shim (metal/nm5_metal.h), one command buffer per token, weights zero-copy from the model mmap.
-// Mirrors model.c forward() for T=1; prefill runs token by token. GPU state (SSM, conv, fp16 KV) is
-// separate from the CPU `state`.
+// Metal backend (NM5_BACKEND=metal): the whole token step on the GPU through role G's shim
+// (metal/nm5_metal.h), weights zero-copy from the model mmap. Phase 3:
+// - T-row forward (T <= TMAX) with multi-row GEMVs that read each weight once for all rows:
+//   batched prefill (chunks of TMAX) and MTP verify (T=2).
+// - Mamba SSM/conv state double-buffered per layer: a T=2 verify writes the state after row 0 in
+//   place (checkpoint) and the final state to the other buffer; accept = flip, reject = keep (no copy).
+// - Greedy decode pipelined: argmax + embedding gather on the GPU, token t+1 encoded and committed
+//   while token t runs. MTP speculative decode fully on the GPU (verify + draft in one command buffer).
+// - GEMVs dispatch on tensor format (nvfp4 / fp8 / bf16), so requant variants (models/packed-d1) run as is.
 #ifdef HAVE_METAL
 #include "engine.h"
 #include "../metal/nm5_metal.h"
@@ -10,19 +15,79 @@
 #include <string.h>
 #include <math.h>
 
+#define TMAX 16
+
 typedef struct {
   float *normw, *convw, *convb, *dtb, *A, *D, *gnw, *gb;
   uint64_t *tab; float *gs; const uint8_t *ebase; size_t espan;
-  float *ssm, *cst; uint16_t *Kc, *Vc;
+  float *ssm[2], *cst[2]; int cur; uint16_t *Kc, *Vc;
 } mlayer;
 
 static struct {
-  int ok, ctx; mlayer *L; float *normf;
-  float *x, *zx, *xbc, *dts, *ys, *logit, *wt, *r, *qv, *kk, *vv, *logits;
-  uint32_t *idx; uint16_t *xh, *lat, *hb, *sh, *ah;
+  int ok, ctx, XW, ovf, tmax, gatef, munion, skip_conv, skip_gn; mlayer *L, M[2]; float *normf, *enorm, *hnorm, *fnorm;
+  float *x, *x2, *xf, *zx, *xbc, *dts, *ys, *logit, *wt, *r, *qv, *kk, *vv, *logits[2], *mlogits, *part, *mx, *mt, *mh;
+  uint32_t *idx, *tok[4], *am, *mtok, *mdraft;
+  uint16_t *xh, *lat, *lat2, *hb, *sh, *ah;
+  float ovf_max; double gpu_ms;
 } G;
 
 static float *dup_f(const float *src, int n) { float *p = nm5_mtl_alloc((size_t)n * 4); memcpy(p, src, (size_t)n * 4); return p; }
+
+static void setup_layer(model *m, layer *l, mlayer *g, int ctx) {
+  int H = m->H;
+  if (!l->normw) l->normw = f32_copy(l->norm);
+  g->normw = dup_f(l->normw, H);
+  if (l->type == L_MAMBA) {
+    g->convw = dup_f(l->convw, m->conv_dim * m->d_conv); g->convb = dup_f(l->convb, m->conv_dim);
+    g->dtb = dup_f(l->dtb, m->m_heads); g->A = dup_f(l->A, m->m_heads); g->D = dup_f(l->Dv, m->m_heads);
+    g->gnw = dup_f(l->gnormw, m->m_inner);
+    for (int b = 0; b < 2; b++) {
+      g->ssm[b] = nm5_mtl_alloc((size_t)m->m_heads * m->m_head_dim * m->d_state * 4);
+      g->cst[b] = nm5_mtl_alloc((size_t)(m->d_conv - 1) * m->conv_dim * 4);
+    }
+  } else if (l->type == L_ATTN) {
+    g->Kc = nm5_mtl_alloc((size_t)m->n_kv * ctx * m->head_dim * 2);
+    g->Vc = nm5_mtl_alloc((size_t)m->n_kv * ctx * m->head_dim * 2);
+  } else {
+    int E = m->n_experts;
+    g->gb = dup_f(l->gateb, E);
+    const uint8_t *lo = l->ex_up[0]->data, *hi = lo;
+    for (int e = 0; e < E; e++) {
+      const uint8_t *a = l->ex_up[e]->data, *b = l->ex_down[e]->data;
+      if (a < lo) lo = a; if (b < lo) lo = b;
+      if (a + l->ex_up[e]->nbytes > hi) hi = a + l->ex_up[e]->nbytes;
+      if (b + l->ex_down[e]->nbytes > hi) hi = b + l->ex_down[e]->nbytes;
+    }
+    g->ebase = lo; g->espan = hi - lo;
+    g->tab = nm5_mtl_alloc((size_t)E * 16); g->gs = nm5_mtl_alloc((size_t)E * 8);
+    for (int e = 0; e < E; e++) {
+      g->tab[2 * e] = l->ex_up[e]->data - lo; g->tab[2 * e + 1] = l->ex_down[e]->data - lo;
+      g->gs[2 * e] = l->ex_up[e]->scale; g->gs[2 * e + 1] = l->ex_down[e]->scale;
+    }
+  }
+}
+
+
+static void layers(model *m, float *x, int T, int pos, int ck);
+static void head(model *m, const float *x, const float *nw, int rows, float *logits);
+// Warm-up: one T=1 pass over every layer (GPU page residency of the wrapped mmap costs ~1-2 s on first
+// use), then clear the GPU state. NM5_NOWARM=1 skips it.
+static void warmup(model *m) {
+  double t0 = now_s();
+  if (!getenv("NM5_WARM_LAYERS")) { nm5_mtl_begin(); nm5_mtl_touch(m->map, m->map_bytes / 16384 * 16384); nm5_mtl_end(); }
+  nm5_mtl_begin(); memset(G.x, 0, (size_t)m->H * 4); layers(m, G.x, 1, 0, -1); head(m, G.x, G.normf, 1, G.logits[0]); nm5_mtl_end();
+  for (int i = 0; i < m->n_layers; i++) {
+    mlayer *g = &G.L[i];
+    if (m->L[i].type == L_MAMBA) {
+      for (int b = 0; b < 2; b++) {
+        memset(g->ssm[b], 0, (size_t)m->m_heads * m->m_head_dim * m->d_state * 4);
+        memset(g->cst[b], 0, (size_t)(m->d_conv - 1) * m->conv_dim * 4);
+      }
+      g->cur = 0;
+    }
+  }
+  fprintf(stderr, "metal: warm-up %.2f s\n", now_s() - t0);
+}
 
 int metal_init(model *m, int ctx) {
   if (nm5_mtl_init(getenv("NM5_METALLIB") ? getenv("NM5_METALLIB") : "metal/build/nm5.metallib")) return -1;
@@ -30,93 +95,276 @@ int metal_init(model *m, int ctx) {
   G.ctx = ctx; int H = m->H, NL = m->n_layers;
   G.L = calloc(NL, sizeof(mlayer)); if (!m->norm_fw) m->norm_fw = f32_copy(m->norm_f);
   G.normf = dup_f(m->norm_fw, H);
-  for (int i = 0; i < NL; i++) {
-    layer *l = &m->L[i]; mlayer *g = &G.L[i];
-    if (!l->normw) l->normw = f32_copy(l->norm);
-    g->normw = dup_f(l->normw, H);
-    if (l->type == L_MAMBA) {
-      g->convw = dup_f(l->convw, m->conv_dim * m->d_conv); g->convb = dup_f(l->convb, m->conv_dim);
-      g->dtb = dup_f(l->dtb, m->m_heads); g->A = dup_f(l->A, m->m_heads); g->D = dup_f(l->Dv, m->m_heads);
-      g->gnw = dup_f(l->gnormw, m->m_inner);
-      g->ssm = nm5_mtl_alloc((size_t)m->m_heads * m->m_head_dim * m->d_state * 4);
-      g->cst = nm5_mtl_alloc((size_t)(m->d_conv - 1) * m->conv_dim * 4);
-    } else if (l->type == L_ATTN) {
-      g->Kc = nm5_mtl_alloc((size_t)m->n_kv * ctx * m->head_dim * 2);
-      g->Vc = nm5_mtl_alloc((size_t)m->n_kv * ctx * m->head_dim * 2);
-    } else {
-      int E = m->n_experts;
-      g->gb = dup_f(l->gateb, E);
-      const uint8_t *lo = l->ex_up[0]->data, *hi = lo;
-      for (int e = 0; e < E; e++) {
-        const uint8_t *a = l->ex_up[e]->data, *b = l->ex_down[e]->data;
-        if (a < lo) lo = a; if (b < lo) lo = b;
-        if (a + l->ex_up[e]->nbytes > hi) hi = a + l->ex_up[e]->nbytes;
-        if (b + l->ex_down[e]->nbytes > hi) hi = b + l->ex_down[e]->nbytes;
-      }
-      g->ebase = lo; g->espan = hi - lo;
-      g->tab = nm5_mtl_alloc((size_t)E * 16); g->gs = nm5_mtl_alloc((size_t)E * 8);
-      for (int e = 0; e < E; e++) {
-        g->tab[2 * e] = l->ex_up[e]->data - lo; g->tab[2 * e + 1] = l->ex_down[e]->data - lo;
-        g->gs[2 * e] = l->ex_up[e]->scale; g->gs[2 * e + 1] = l->ex_down[e]->scale;
-      }
-    }
+  for (int i = 0; i < NL; i++) setup_layer(m, &m->L[i], &G.L[i], ctx);
+  if (m->has_mtp) {
+    for (int i = 0; i < 2; i++) setup_layer(m, &m->mtp[i], &G.M[i], ctx);
+    float *t;
+    t = f32_copy(m->mtp_enorm); G.enorm = dup_f(t, H); free(t);
+    t = f32_copy(m->mtp_hnorm); G.hnorm = dup_f(t, H); free(t);
+    t = f32_copy(m->mtp_fnorm); G.fnorm = dup_f(t, H); free(t);
   }
-  int IP = m->in_proj_dim, MI = m->m_inner, CD = m->conv_dim, NH = m->m_heads, E = m->n_experts;
-  G.x = nm5_mtl_alloc(H * 4); G.zx = nm5_mtl_alloc(IP * 4); G.xbc = nm5_mtl_alloc(CD * 4);
-  G.dts = nm5_mtl_alloc(NH * 4); G.ys = nm5_mtl_alloc(MI * 4); G.logit = nm5_mtl_alloc(E * 4);
-  G.wt = nm5_mtl_alloc(64 * 4); G.idx = nm5_mtl_alloc(64 * 4); G.r = nm5_mtl_alloc(m->latent * 4);
-  G.qv = nm5_mtl_alloc((size_t)m->n_heads * m->head_dim * 4);
-  G.kk = nm5_mtl_alloc((size_t)m->n_kv * m->head_dim * 4); G.vv = nm5_mtl_alloc((size_t)m->n_kv * m->head_dim * 4);
-  G.logits = nm5_mtl_alloc((size_t)m->vocab * 4);
-  G.xh = nm5_mtl_alloc((size_t)(MI > H ? MI : H) * 2); G.lat = nm5_mtl_alloc(m->latent * 2);
-  G.hb = nm5_mtl_alloc((size_t)m->top_k * m->moe_inter * 2); G.sh = nm5_mtl_alloc(m->sh_inter * 2);
-  G.ah = nm5_mtl_alloc((size_t)m->n_heads * m->head_dim * 2);
+  int IP = m->in_proj_dim, MI = m->m_inner, CD = m->conv_dim, NH = m->m_heads, E = m->n_experts, Lt = m->latent;
+  int QD = m->n_heads * m->head_dim, KD = m->n_kv * m->head_dim, T = TMAX;
+  G.XW = MI > 2 * H ? MI : 2 * H;
+  G.x = nm5_mtl_alloc((size_t)T * H * 4); G.xf = nm5_mtl_alloc((size_t)T * H * 4); G.x2 = nm5_mtl_alloc((size_t)T * H * 4); G.zx = nm5_mtl_alloc((size_t)T * IP * 4); G.xbc = nm5_mtl_alloc((size_t)T * CD * 4);
+  G.dts = nm5_mtl_alloc((size_t)T * NH * 4); G.ys = nm5_mtl_alloc((size_t)T * MI * 4); G.logit = nm5_mtl_alloc((size_t)T * E * 4);
+  G.wt = nm5_mtl_alloc(T * 64 * 4); G.idx = nm5_mtl_alloc(T * 64 * 4); G.r = nm5_mtl_alloc((size_t)T * Lt * 4);
+  G.qv = nm5_mtl_alloc((size_t)T * QD * 4); G.kk = nm5_mtl_alloc((size_t)T * KD * 4); G.vv = nm5_mtl_alloc((size_t)T * KD * 4);
+  for (int i = 0; i < 2; i++) G.logits[i] = nm5_mtl_alloc((size_t)T * m->vocab * 4);
+  G.mlogits = nm5_mtl_alloc((size_t)T * m->vocab * 4);
+  G.xh = nm5_mtl_alloc((size_t)T * G.XW * 2); G.lat = nm5_mtl_alloc((size_t)T * Lt * 2); G.lat2 = nm5_mtl_alloc((size_t)T * Lt * 2);
+  G.hb = nm5_mtl_alloc((size_t)T * T * m->top_k * m->moe_inter * 2); G.sh = nm5_mtl_alloc((size_t)T * m->sh_inter * 2);
+  G.ah = nm5_mtl_alloc((size_t)T * QD * 2);
+  G.part = nm5_mtl_alloc((size_t)T * m->n_heads * ((ctx + 63) / 64) * 132 * 4);
+  G.mx = nm5_mtl_alloc((size_t)T * H * 4); G.mt = nm5_mtl_alloc((size_t)T * H * 4); G.mh = nm5_mtl_alloc((size_t)T * H * 4);
+  for (int i = 0; i < 4; i++) G.tok[i] = nm5_mtl_alloc(T * 4);
+  G.am = nm5_mtl_alloc(T * 4); G.mtok = nm5_mtl_alloc(T * 4); G.mdraft = nm5_mtl_alloc(T * 4);
+  G.ovf = getenv("NM5_OVF") != NULL; G.gatef = !getenv("NM5_GATE_H"); G.munion = getenv("NM5_MOE_UNION") ? atoi(getenv("NM5_MOE_UNION")) : 2;
+  G.skip_conv = getenv("NM5_SKIP_CONV") != NULL; G.skip_gn = getenv("NM5_SKIP_GN") != NULL;   // timing experiments only
+  G.tmax = getenv("NM5_TMAX") ? atoi(getenv("NM5_TMAX")) : 8;   // M=16 kernels measured slower than 2 x M=8 if (G.tmax < 1 || G.tmax > TMAX) G.tmax = TMAX;
   G.ok = 1;
+  if (!getenv("NM5_NOWARM")) warmup(m);
   fprintf(stderr, "metal: %s, model wrapped (%.1f GB)\n", nm5_mtl_device_name(), m->map_bytes / 1e9);
   return 0;
 }
 
-// One token at position pos: x[H] embedding in, final hidden (pre norm_f) out to hid, logits to logits.
-void metal_step(model *m, const float *x, int pos, float *hid, float *logits) {
-  int H = m->H, IP = m->in_proj_dim, MI = m->m_inner, CD = m->conv_dim, NH = m->m_heads;
-  memcpy(G.x, x, H * 4);
-  nm5_mtl_begin();
-  for (int i = 0; i < m->n_layers; i++) {
-    layer *l = &m->L[i]; mlayer *g = &G.L[i];
-    nm5_mtl_rmsnorm_h(G.x, g->normw, G.xh, H, m->eps);
-    if (l->type == L_MAMBA) {
-      nm5_mtl_fp8(l->in_proj->data, IP, H, l->in_proj->scale, G.xh, G.zx, 0);
-      nm5_mtl_mamba_conv(G.zx, g->cst, g->convw, g->convb, G.xbc, g->dtb, G.dts, MI, CD, NH);
-      nm5_mtl_mamba_ssm(g->ssm, G.xbc, G.dts, g->A, g->D, G.zx, G.ys, NH, m->m_head_dim, m->d_state, m->m_groups);
-      nm5_mtl_group_rmsnorm_h(G.ys, g->gnw, G.xh, MI, MI / m->m_groups, m->eps);
-      nm5_mtl_fp8(l->out_proj->data, H, MI, l->out_proj->scale, G.xh, G.x, NM5_ACCUM);
-    } else if (l->type == L_ATTN) {
-      int nq = m->n_heads, nkv = m->n_kv, hd = m->head_dim;
-      nm5_mtl_fp8(l->q->data, nq * hd, H, l->q->scale, G.xh, G.qv, 0);
-      nm5_mtl_fp8(l->k->data, nkv * hd, H, l->k->scale, G.xh, G.kk, 0);
-      nm5_mtl_fp8(l->v->data, nkv * hd, H, l->v->scale, G.xh, G.vv, 0);
-      nm5_mtl_kv_append(G.kk, G.vv, g->Kc, g->Vc, nkv, pos, G.ctx);
-      nm5_mtl_attn(G.qv, g->Kc, g->Vc, G.ah, nq, nkv, pos + 1, G.ctx);
-      nm5_mtl_fp8(l->o->data, H, nq * hd, l->o->scale, G.ah, G.x, NM5_ACCUM);
-    } else {
-      int E = m->n_experts, K = m->top_k, I = m->moe_inter, Lt = m->latent;
-      nm5_mtl_bf16(l->gate->data, E, H, 1.0f, G.xh, G.logit, 0);
-      nm5_mtl_router(G.logit, g->gb, G.idx, G.wt, E, K, m->routed_scale, m->norm_topk);
-      nm5_mtl_bf16(l->fc1->data, Lt, H, 1.0f, G.xh, G.lat, NM5_HALF_OUT);
-      nm5_mtl_moe_gpu(g->ebase, g->espan, g->tab, g->gs, E, G.idx, G.wt, K, I, Lt, G.lat, G.hb, G.r, 0);
-      nm5_mtl_nvfp4(l->sh_up->data, m->sh_inter, H, l->sh_up->scale, G.xh, G.sh, NM5_RELU2 | NM5_HALF_OUT);
-      nm5_mtl_nvfp4(l->sh_down->data, H, m->sh_inter, l->sh_down->scale, G.sh, G.x, NM5_ACCUM);
-      nm5_mtl_f32_to_h(G.r, G.lat, Lt);
-      nm5_mtl_bf16(l->fc2->data, H, Lt, 1.0f, G.lat, G.x, NM5_ACCUM);
+static void gemv(const tensor *t, int N, int K, int T, const uint16_t *xh, int ldx, void *y, int ldy, int flags) {
+  nm5_mtl_gemv(t->fmt, t->data, N, K, t->scale, T, xh, ldx, y, ldy, flags);
+}
+
+static void ovf_scan(const uint16_t *h, size_t n) {   // debug: largest |half| (inf = overflow)
+  for (size_t i = 0; i < n; i++) {
+    uint16_t b = h[i] & 0x7fff; float v;
+    if (b >= 0x7c00) v = INFINITY; else { _Float16 f; memcpy(&f, &b, 2); v = (float)f; }
+    if (v > G.ovf_max) G.ovf_max = v;
+  }
+}
+
+// One block on T rows of x (row stride H). pos: first row's position (attention). ck: mamba checkpoint row
+// (state after row ck stays in the current buffer, final state goes to the other buffer) or -1 (in place).
+static void blk(model *m, layer *l, mlayer *g, float *x, int T, int pos, int ck) {
+  int H = m->H, XW = G.XW;
+  nm5_mtl_rmsnorm_rows(x, H, g->normw, G.xh, XW, H, T, m->eps, 0);
+  if (l->type == L_MAMBA) {
+    int IP = m->in_proj_dim, MI = m->m_inner, CD = m->conv_dim, NH = m->m_heads;
+    int a = g->cur, b = ck >= 0 ? !a : a;
+    gemv(l->in_proj, IP, H, T, G.xh, XW, G.zx, IP, 0);
+    if (!G.skip_conv) nm5_mtl_mamba_conv_rows(G.zx, IP, g->cst[a], g->cst[b], ck >= 0 ? g->cst[a] : NULL, ck, g->convw, g->convb,
+                            G.xbc, g->dtb, G.dts, MI, CD, NH, T);
+    nm5_mtl_mamba_ssm_rows(g->ssm[a], g->ssm[b], ck >= 0 ? g->ssm[a] : NULL, ck, G.xbc, G.dts, g->A, g->D,
+                           G.zx, IP, G.ys, NH, m->m_head_dim, m->m_groups, CD, T);
+    if (!G.skip_gn) nm5_mtl_group_rmsnorm_rows(G.ys, g->gnw, G.xh, MI, MI / m->m_groups, T, m->eps);
+    gemv(l->out_proj, H, MI, T, G.xh, MI, x, H, NM5_ACCUM);
+  } else if (l->type == L_ATTN) {
+    int nq = m->n_heads, nkv = m->n_kv, hd = m->head_dim;
+    gemv(l->q, nq * hd, H, T, G.xh, XW, G.qv, nq * hd, 0);
+    gemv(l->k, nkv * hd, H, T, G.xh, XW, G.kk, nkv * hd, 0);
+    gemv(l->v, nkv * hd, H, T, G.xh, XW, G.vv, nkv * hd, 0);
+    nm5_mtl_kv_append_rows(G.kk, G.vv, g->Kc, g->Vc, nkv, pos, T, G.ctx);
+    nm5_mtl_attn_rows(G.qv, g->Kc, g->Vc, G.ah, nq, nkv, pos + 1, T, G.ctx, G.part);
+    gemv(l->o, H, nq * hd, T, G.ah, nq * hd, x, H, NM5_ACCUM);
+  } else {   // latent MoE, wave order (G): gate | fc1 | shared-up, then router | shared-down, routed, fc2
+    int E = m->n_experts, K = m->top_k, I = m->moe_inter, Lt = m->latent, SI = m->sh_inter;
+    if (l->gate->fmt == F_BF16 && G.gatef) {   // router in fp32 activations (expert choice is discrete)
+      nm5_mtl_rmsnorm_rows(x, H, g->normw, G.xf, H, H, T, m->eps, 1);
+      nm5_mtl_bf16_xf(l->gate->data, E, H, l->gate->scale, T, G.xf, H, G.logit, E, 0);
+    } else gemv(l->gate, E, H, T, G.xh, XW, G.logit, E, 0);
+    gemv(l->fc1, Lt, H, T, G.xh, XW, G.lat, Lt, NM5_HALF_OUT);
+    gemv(l->sh_up, SI, H, T, G.xh, XW, G.sh, SI, NM5_RELU2 | NM5_HALF_OUT);
+    for (int t = 0; t < T; t++)
+      nm5_mtl_router(G.logit + (size_t)t * E, g->gb, G.idx + t * 64, G.wt + t * 64, E, K, m->routed_scale, m->norm_topk);
+    gemv(l->sh_down, H, SI, T, G.sh, SI, x, H, NM5_ACCUM);
+    if (T > 1 && T <= G.munion)   // union kernel only pays at T=2 (M=8 union measured 95 ms/chunk vs 61 per row)
+      nm5_mtl_moe_rows(g->ebase, g->espan, g->tab, g->gs, E, G.idx, G.wt, K, I, Lt, T, G.lat, G.hb, G.r, 0);
+    else for (int t = 0; t < T; t++)
+      nm5_mtl_moe_gpu(g->ebase, g->espan, g->tab, g->gs, E, G.idx + t * 64, G.wt + t * 64, K, I, Lt,
+                      G.lat + (size_t)t * Lt, G.hb + (size_t)t * K * I, G.r + (size_t)t * Lt, 0);
+    nm5_mtl_f32_to_h(G.r, G.lat2, T * Lt);
+    gemv(l->fc2, H, Lt, T, G.lat2, Lt, x, H, NM5_ACCUM);
+    if (G.ovf) {   // NM5_OVF=1: check the fp16 relu2 activations (shared + routed hidden) on real data
+      nm5_mtl_end(); ovf_scan(G.sh, (size_t)T * SI); ovf_scan(G.hb, (size_t)T * (T > 1 && T <= G.munion ? (T <= 2 ? 2 : T <= 4 ? 4 : T <= 8 ? 8 : 16) : 1) * K * I); nm5_mtl_begin();
     }
   }
-  if (logits) {
-    nm5_mtl_rmsnorm_h(G.x, G.normf, G.xh, H, m->eps);
-    nm5_mtl_fp8(m->lm_head->data, m->vocab, H, m->lm_head->scale, G.xh, G.logits, 0);
-  }
-  nm5_mtl_end();
-  if (hid) memcpy(hid, G.x, H * 4);
-  if (logits) memcpy(logits, G.logits, (size_t)m->vocab * 4);
 }
+
+static void layers(model *m, float *x, int T, int pos, int ck) {
+  for (int i = 0; i < m->n_layers; i++) blk(m, &m->L[i], &G.L[i], x, T, pos, ck);
+}
+static void head(model *m, const float *x, const float *nw, int rows, float *logits) {
+  nm5_mtl_rmsnorm_rows(x, m->H, nw, G.xh, G.XW, m->H, rows, m->eps, 0);
+  gemv(m->lm_head, m->vocab, m->H, rows, G.xh, G.XW, logits, m->vocab, 0);
+}
+static void flip_mamba(model *m) {
+  for (int i = 0; i < m->n_layers; i++) if (m->L[i].type == L_MAMBA) G.L[i].cur ^= 1;
+}
+
+// MTP head on GPU: rows (hid[t] pre-norm_f, tok[t]) -> mdraft[t] = argmax logits. Own KV at mpos.
+static void mtp_rows(model *m, const float *hid, const uint32_t *tok, int T, int mpos) {
+  int H = m->H, XW = G.XW;
+  nm5_mtl_embed(m->embed->data, m->embed->nbytes, tok, G.mx, H, T);
+  nm5_mtl_rmsnorm_rows(G.mx, H, G.enorm, G.xh, XW, H, T, m->eps, 0);
+  nm5_mtl_rmsnorm_rows(hid, H, G.normf, G.mt, H, H, T, m->eps, 1);
+  nm5_mtl_rmsnorm_rows(G.mt, H, G.hnorm, G.xh + H, XW, H, T, m->eps, 0);
+  gemv(m->mtp_eh, H, 2 * H, T, G.xh, XW, G.mx, H, 0);
+  for (int i = 0; i < 2; i++) blk(m, &m->mtp[i], &G.M[i], G.mx, T, mpos, -1);
+  head(m, G.mx, G.fnorm, T, G.mlogits);
+  nm5_mtl_argmax(G.mlogits, G.mdraft, m->vocab, T);
+}
+
+
+// NM5_PROFILE=1: GPU time of the pieces of a decode step (clobbers state; timing only).
+static void profile(model *m) {
+  const char *nm[] = {"layers T=1", "layers T=2 ck", "layers T=4", "layers T=8", "head T=1", "head T=2", "mtp T=1", "mtp T=2", "mamba T=1", "mamba T=2", "moe T=1", "moe T=2", "attn T=1", "attn T=2"};
+  for (int c = 0; c < 14; c++) {
+    double best = 1e9;
+    for (int r = 0; r < 5; r++) {
+      nm5_mtl_begin();
+      switch (c) {
+        case 0: layers(m, G.x, 1, 10, -1); break;
+        case 1: layers(m, G.x, 2, 10, 0); break;
+        case 2: layers(m, G.x, 4, 10, -1); break;
+        case 3: layers(m, G.x, getenv("NM5_PT") ? atoi(getenv("NM5_PT")) : 8, 10, -1); break;
+        case 4: head(m, G.x, G.normf, 1, G.logits[0]); break;
+        case 5: head(m, G.x, G.normf, 2, G.logits[0]); break;
+        case 6: mtp_rows(m, G.x, G.am, 1, 10); break;
+        case 7: mtp_rows(m, G.x, G.am, 2, 10); break;
+        default: {
+          int T = (c & 1) ? 2 : 1, ty = (c - 8) / 2;
+          for (int i = 0; i < m->n_layers; i++) if (m->L[i].type == ty) blk(m, &m->L[i], &G.L[i], G.x, T, 10, T == 2 ? 0 : -1);
+        }
+      }
+      nm5_mtl_end(); double t = nm5_mtl_last_gpu_ms(); if (t < best) best = t;
+    }
+    int d, b; nm5_mtl_stats(&d, &b);
+    fprintf(stderr, "profile %-14s %7.3f ms\n", nm[c], best);
+  }
+}
+
+// Host-embedding forward (prefill, eval): T rows in chunks of TMAX, one command buffer per chunk.
+void metal_forward(model *m, const float *x, int T, int pos, float *hid, float *logits, int nlogits) {
+  int H = m->H, V = m->vocab, nc = (T + G.tmax - 1) / G.tmax;
+  void *h[2] = {0};
+  float *xs[2] = {G.x, G.x2};
+  for (int c = 0; c <= nc; c++) {
+    if (c < nc) {   // encode + commit chunk c while chunk c-1 runs
+      int c0 = c * G.tmax, n = T - c0 < G.tmax ? T - c0 : G.tmax;
+      float *xb = xs[c & 1];
+      memcpy(xb, x + (size_t)c0 * H, (size_t)n * H * 4);
+      nm5_mtl_begin();
+      layers(m, xb, n, pos + c0, -1);
+      int g0 = T - nlogits > c0 ? T - nlogits : c0, lo = g0 - c0, cnt = n - lo;
+      if (logits && nlogits > 0 && cnt > 0) head(m, xb + (size_t)lo * H, G.normf, cnt, G.logits[c & 1]);
+      h[c & 1] = nm5_mtl_commit();
+    }
+    if (c > 0) {   // finish chunk c-1
+      int p = c - 1, c0 = p * G.tmax, n = T - c0 < G.tmax ? T - c0 : G.tmax;
+      nm5_mtl_wait(h[p & 1]); h[p & 1] = NULL;
+      if (getenv("NM5_DBG")) fprintf(stderr, "chunk %d gpu %.2f ms t=%.3f\n", p, nm5_mtl_last_gpu_ms(), now_s());
+      int g0 = T - nlogits > c0 ? T - nlogits : c0, cnt = n - (g0 - c0);
+      if (hid) memcpy(hid + (size_t)c0 * H, xs[p & 1], (size_t)n * H * 4);
+      if (logits && nlogits > 0 && cnt > 0) memcpy(logits + (size_t)(g0 - (T - nlogits)) * V, G.logits[p & 1], (size_t)cnt * V * 4);
+    }
+  }
+  if (G.ovf) fprintf(stderr, "metal: max |fp16 relu2 activation| = %g (fp16 max 65504)\n", G.ovf_max);
+}
+
+// Greedy decode, pipelined: step i reads tok[i&3], writes tok[(i+1)&3] (GPU argmax) and logits[i&1].
+// Step i+1 is encoded and committed before step i is waited on.
+static int decode_greedy(model *m, state *s, int y, int n, int eos, int *out, int ng, double *calls,
+                         void (*on_logits)(const float *, int, void *), void *ud) {
+  int H = m->H, V = m->vocab, pos = s->pos;
+  void *h[2] = {0}; int enc = 0;
+  G.tok[0][0] = y;
+  int need = n - ng;   // forwards still needed (each yields one token)
+  if (need <= 0 || y == eos) return ng;
+  for (; enc < 2 && enc < need; enc++) {
+    nm5_mtl_begin();
+    nm5_mtl_embed(m->embed->data, m->embed->nbytes, G.tok[enc & 3], G.x, H, 1);
+    layers(m, G.x, 1, pos + enc, -1);
+    head(m, G.x, G.normf, 1, G.logits[enc & 1]);
+    nm5_mtl_argmax(G.logits[enc & 1], G.tok[(enc + 1) & 3], V, 1);
+    h[enc & 1] = nm5_mtl_commit();
+  }
+  for (int i = 0; i < need; i++) {
+    if (getenv("NM5_DBG")) fprintf(stderr, "wait i=%d h=%p enc=%d need=%d\n", i, h[i & 1], enc, need);
+    nm5_mtl_wait(h[i & 1]); h[i & 1] = NULL; (*calls)++; G.gpu_ms += nm5_mtl_last_gpu_ms();
+    int t = (int)G.tok[(i + 1) & 3][0];
+    out[ng++] = t; if (on_logits) on_logits(G.logits[i & 1], V, ud);
+    if (t == eos) break;
+    if (enc < need) {   // logits[i&1] consumed: step enc (= i+2) may now be encoded
+      nm5_mtl_begin();
+      nm5_mtl_embed(m->embed->data, m->embed->nbytes, G.tok[enc & 3], G.x, H, 1);
+      layers(m, G.x, 1, pos + enc, -1);
+      head(m, G.x, G.normf, 1, G.logits[enc & 1]);
+      nm5_mtl_argmax(G.logits[enc & 1], G.tok[(enc + 1) & 3], V, 1);
+      h[enc & 1] = nm5_mtl_commit(); enc++;
+    }
+  }
+  for (int i = 0; i < 2; i++) if (h[i]) nm5_mtl_wait(h[i]);
+  s->pos = pos + enc;
+  return ng;
+}
+
+// MTP speculative decode (greedy): verify [y, d] as one T=2 forward, then the MTP head on both rows
+// (row 0 serves the reject case, rows 0..1 the accept case), all in one command buffer.
+static int decode_spec(model *m, state *s, const int *ids, const float *phid, int T, int y, int n, int eos,
+                       int *out, int ng, double *calls, double *acc,
+                       void (*on_logits)(const float *, int, void *), void *ud) {
+  int H = m->H, V = m->vocab, pos = s->pos, mpos = 0;
+  // MTP over the prompt: pairs (h_t, tok_{t+1}), t < T (last pair uses the first sampled token)
+  for (int c0 = 0; c0 < T; c0 += TMAX) {
+    int k = T - c0 < TMAX ? T - c0 : TMAX;
+    memcpy(G.mh, phid + (size_t)c0 * H, (size_t)k * H * 4);
+    for (int t = 0; t < k; t++) G.mtok[t] = c0 + t + 1 < T ? ids[c0 + t + 1] : y;
+    nm5_mtl_begin(); mtp_rows(m, G.mh, G.mtok, k, mpos); nm5_mtl_end(); mpos += k;
+  }
+  int d = (int)G.mdraft[(T - 1) % TMAX];
+  // Step s+1 is encoded (assuming accept: pos+2, mamba buffers flipped) while step s runs; on reject it
+  // is dropped and re-encoded. Execution never overlaps: s+1 is committed after s's tokens are read.
+  #define ENC(P, MP) (nm5_mtl_begin(), nm5_mtl_embed(m->embed->data, m->embed->nbytes, G.tok[0], G.x, H, 2), \
+    layers(m, G.x, 2, (P), 0), head(m, G.x, G.normf, 2, G.logits[0]), nm5_mtl_argmax(G.logits[0], G.am, V, 2), \
+    mtp_rows(m, G.x, G.am, 2, (MP)), nm5_mtl_close())
+  G.tok[0][0] = y; G.tok[0][1] = d;
+  void *h = ENC(pos, mpos); nm5_mtl_submit(h);
+  while (1) {
+    void *hn = NULL;
+    if (ng + 2 < n) { flip_mamba(m); hn = ENC(pos + 2, mpos + 2); }
+    nm5_mtl_wait(h); (*calls)++; G.gpu_ms += nm5_mtl_last_gpu_ms();
+    int t1 = (int)G.am[0], acc_ = 0;
+    out[ng++] = t1; if (on_logits) on_logits(G.logits[0], V, ud);
+    if (t1 == d && ng < n && t1 != eos) {
+      (*acc)++; acc_ = 1;
+      int t2 = (int)G.am[1];
+      out[ng++] = t2; if (on_logits) on_logits(G.logits[0] + V, V, ud);
+      pos += 2; mpos += 2; y = t2; d = (int)G.mdraft[1];
+      if (!hn) flip_mamba(m);
+    } else { pos += 1; mpos += 1; y = t1; d = (int)G.mdraft[0]; }
+    if (ng >= n || y == eos) { if (hn) { nm5_mtl_drop(hn); if (!acc_) flip_mamba(m); } break; }
+    G.tok[0][0] = y; G.tok[0][1] = d;
+    if (acc_ && hn) h = hn;
+    else {
+      if (hn) { nm5_mtl_drop(hn); flip_mamba(m); }
+      h = ENC(pos, mpos);
+    }
+    nm5_mtl_submit(h);
+  }
+  #undef ENC
+  s->pos = pos;
+  return ng;
+}
+
+// Entry from gen.c (greedy only). Returns number of tokens in out.
+int metal_decode(model *m, state *s, const int *ids, const float *hid, int T, int y, int n, int eos, int spec,
+                 int *out, int ng, double *stats, void (*on_logits)(const float *, int, void *), void *ud) {
+  double calls = 0, acc = 0;
+  if (getenv("NM5_PROFILE")) { G.am[0] = G.am[1] = 1000; memset(G.x, 0, (size_t)TMAX * m->H * 4); for (int i = 0; i < TMAX * m->H; i++) G.x[i] = 0.01f * ((i * 7) % 13 - 6); profile(m); exit(0); }
+  if (spec && m->has_mtp) ng = decode_spec(m, s, ids, hid, T, y, n, eos, out, ng, &calls, &acc, on_logits, ud);
+  else ng = decode_greedy(m, s, y, n, eos, out, ng, &calls, on_logits, ud);
+  stats[2] = calls; stats[3] = acc;
+  if (getenv("NM5_DBG")) fprintf(stderr, "metal decode: %.0f steps, GPU %.2f ms/step\n", calls, G.gpu_ms / (calls > 0 ? calls : 1));
+  if (G.ovf) fprintf(stderr, "metal: max |fp16 relu2 activation| = %g (fp16 max 65504)\n", G.ovf_max);
+  return ng;
+}
+void metal_ovf_report(void) { if (G.ovf) fprintf(stderr, "metal: max |fp16 relu2 activation| = %g (fp16 max 65504)\n", G.ovf_max); }
 double metal_last_gpu_ms(void) { return nm5_mtl_last_gpu_ms(); }
 #endif

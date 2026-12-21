@@ -48,6 +48,34 @@ void nm5_mtl_attn(const float *q, const uint16_t *Kc, const uint16_t *Vc, uint16
 void nm5_mtl_f32_to_h(const float *x, uint16_t *y, int n);
 void nm5_mtl_add(float *x, const float *y, int n);
 
+// ---- phase 3 (multi-row, pipelining) ----
+void *nm5_mtl_commit(void);                         // end encoding + commit; returns handle for wait
+void nm5_mtl_wait(void *cmdbuf);
+void nm5_mtl_touch(const void *base, size_t len);   // GPU-touch every 16 KiB page (residency warm-up)
+void *nm5_mtl_close(void);                          // end encoding, do not commit yet
+void nm5_mtl_submit(void *cmdbuf);                  // commit a closed command buffer
+void nm5_mtl_drop(void *cmdbuf);                    // discard a closed, uncommitted command buffer
+// fmt: 1 nvfp4_t16x64, 2 fp8 e4m3, 3 bf16 (engine tfmt). M rows: x half [M][ldx], y [M][ldy].
+void nm5_mtl_gemv(int fmt, const void *W, int N, int K, float scale, int M, const uint16_t *xh, int ldx,
+                  void *y, int ldy, int flags);
+void nm5_mtl_bf16_xf(const void *W, int N, int K, float scale, int M, const float *x, int ldx, float *y, int ldy, int flags);
+void nm5_mtl_moe_rows(const void *wbase, size_t wspan, const uint64_t *tab, const float *gs, int E,
+                      const uint32_t *idx, const float *wt, int k, int I, int L, int T,
+                      const uint16_t *xh, uint16_t *hbuf, float *y, int flags);
+void nm5_mtl_rmsnorm_rows(const float *x, int ldx, const float *w, void *out, int ldo, int n, int rows, float eps, int f32out);
+void nm5_mtl_group_rmsnorm_rows(const float *y, const float *w, uint16_t *out, int n, int gs, int rows, float eps);
+void nm5_mtl_embed(const void *E, size_t ebytes, const uint32_t *tok, float *x, int H, int rows);
+void nm5_mtl_argmax(const float *lg, uint32_t *out, int V, int rows);
+void nm5_mtl_mamba_conv_rows(const float *zx, int IP, const float *cin, float *cout, float *cck, int ck,
+                             const float *cw, const float *cb, float *xbc, const float *dtb, float *dts,
+                             int MI, int CD, int NH, int T);
+void nm5_mtl_mamba_ssm_rows(const float *Sin, float *Sout, float *Sck, int ck, const float *xbc, const float *dts,
+                            const float *A, const float *D, const float *zx, int IP, float *y,
+                            int NH, int HD, int G, int CD, int T);
+void nm5_mtl_kv_append_rows(const float *k, const float *v, uint16_t *Kc, uint16_t *Vc, int nkv, int t0, int rows, int ctx);
+void nm5_mtl_attn_rows(const float *qv, const uint16_t *Kc, const uint16_t *Vc, uint16_t *out, int nq, int nkv,
+                       int T0, int rows, int ctx, float *part);
+
 #ifdef __cplusplus
 }
 #endif

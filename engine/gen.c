@@ -6,6 +6,9 @@
 #include <string.h>
 
 extern int g_ckpt_t; extern float *g_ck_ssm, *g_ck_conv;
+extern int g_metal;
+int metal_decode(model *m, state *s, const int *ids, const float *hid, int T, int y, int n, int eos, int spec,
+                 int *out, int ng, double *stats, void (*on_logits)(const float *, int, void *), void *ud);
 void mtp_forward(model *m, state *s, const float *hid, const int *tok, int T, float *hid_out, float *logits);
 
 static uint64_t rng_next(uint64_t *s) { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; return *s; }
@@ -52,6 +55,12 @@ int generate(model *m, state *s, const int *ids, float *x, int T, int n, float t
   memset(g_prof, 0, sizeof g_prof);
   int ng = 0; t0 = now_s(); double calls = 0, acc = 0;
   int y = sample(lg, V, temp, top_p, &rng); out[ng++] = y; if (on_logits) on_logits(lg, V, ud);
+#ifdef HAVE_METAL
+  if (g_metal && temp <= 0) {   // GPU: pipelined greedy / MTP speculative decode
+    ng = metal_decode(m, s, ids, hid, T, y, n, eos, spec, out, ng, stats, on_logits, ud);
+    calls = stats[2]; acc = stats[3];
+  } else
+#endif
   if (!spec) {
     while (ng < n && y != eos) {
       embed_tokens(m, &y, 1, e);

@@ -434,15 +434,11 @@ void lm_head(model *m, const float *hid, int T, float *logits) { head_with_norm(
 
 double g_prof[4]; int g_prof_on;   // seconds per layer type (+ [3] = lm_head) when g_prof_on
 int g_metal;
-void metal_step(model *m, const float *x, int pos, float *hid, float *logits);
+void metal_forward(model *m, const float *x, int T, int pos, float *hid, float *logits, int nlogits);
 void forward(model *m, state *s, float *x, int T, float *hid_out, float *logits, int nlogits) {
-  if (g_metal) {   // GPU backend: token by token (metal_fwd.c)
+  if (g_metal) {   // GPU backend: T-row chunks with multi-row kernels (metal_fwd.c)
     double t0 = now_s();
-    for (int t = 0; t < T; t++) {
-      int li = t - (T - nlogits);
-      metal_step(m, x + (size_t)t * m->H, s->pos + t, hid_out ? hid_out + (size_t)t * m->H : NULL,
-                 logits && nlogits > 0 && li >= 0 ? logits + (size_t)li * m->vocab : NULL);
-    }
+    metal_forward(m, x, T, s->pos, hid_out, logits, logits ? nlogits : 0);
     s->pos += T; if (g_prof_on) g_prof[0] += now_s() - t0;
     return;
   }
