@@ -1,0 +1,26 @@
+B = build
+all: $(B)/nm5.metallib $(B)/libnm5metal.a $(B)/mbench $(B)/tokbench
+
+$(B)/nm5.air: nm5.metal
+	@mkdir -p $(B)
+	xcrun -sdk macosx metal -O3 -c $< -o $@
+$(B)/nm5.metallib: $(B)/nm5.air
+	xcrun -sdk macosx metallib $< -o $@
+$(B)/nm5_metal.o: nm5_metal.m nm5_metal.h
+	@mkdir -p $(B)
+	clang -O2 -fobjc-arc -c $< -o $@
+$(B)/libnm5metal.a: $(B)/nm5_metal.o
+	ar rcs $@ $^
+$(B)/mbench: mbench.c $(B)/libnm5metal.a
+	clang -O2 -o $@ mbench.c $(B)/libnm5metal.a -framework Metal -framework Foundation
+
+$(B)/tokbench: tokbench.c $(B)/libnm5metal.a
+	clang -O2 -o $@ tokbench.c $(B)/libnm5metal.a -framework Metal -framework Foundation
+
+check: all
+	cd .. && metal/$(B)/mbench check
+bench: all
+	cd .. && metal/$(B)/mbench all 10
+clean:
+	trash $(B)
+.PHONY: all check bench clean
