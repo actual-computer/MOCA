@@ -1,2 +1,4 @@
 golden/
 prompts/
+__pycache__/
+cand/

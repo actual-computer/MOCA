@@ -1,0 +1,13 @@
+  loaded layer 0 (0s)
+  loaded layer 8 (8s)
+  loaded layer 16 (14s)
+  loaded layer 24 (22s)
+  loaded layer 32 (30s)
+  loaded layer 40 (36s)
+  loaded layer 48 (38s)
+  loaded layer 56 (42s)
+  loaded layer 64 (51s)
+  loaded layer 72 (69s)
+  loaded layer 80 (85s)
+  model ready in 116s, active mem 72.8 GB
+{"engine": "mlx-q8", "prompt_tokens": 128, "gen_tokens": 128, "prefill_tok_s": 305.468, "decode_tok_s": 31.828, "peak_mem_gb": 75.157, "bytes_per_token": 10107008264.0, "roofline_cpu_tok_s": 26.299, "roofline_gpu_tok_s": 58.108, "pct_roofline_cpu": 121.027, "pct_roofline_gpu": 54.774, "commit": "396bc35", "date": "2026-12-20T23:53:00"}

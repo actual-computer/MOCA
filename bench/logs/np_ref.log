@@ -1,0 +1,12 @@
+  layer 0 mamba 0s |x|=0.419
+  layer 8 moe 11s |x|=8.05
+  layer 16 attention 23s |x|=226
+  layer 24 mamba 36s |x|=226
+  layer 32 moe 48s |x|=226
+  layer 40 mamba 57s |x|=249
+  layer 48 moe 68s |x|=222
+  layer 56 moe 79s |x|=562
+  layer 64 mamba 90s |x|=2.01e+03
+  layer 72 moe 100s |x|=1.87e+03
+  layer 80 mamba 108s |x|=643
+top1: [1044, 1046, 1438, 11, 1784, 1010, 1058, 13, 1395, 1278, 1049, 1043]

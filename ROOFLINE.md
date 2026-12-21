@@ -33,4 +33,12 @@ tokens).
 ## Engines vs roofline
 | engine | decode tok/s | % CPU roofline | % GPU roofline | command |
 |---|---|---|---|---|
-| (filled by bench/run.sh once weights land) | | | | |
+| MLX q8 (NVFP4 native, FP8->MLX affine q8 g64) | 31.83 | 121.0 | 54.8 | `bench/run.sh mlx-q8 --n 128 --prompt-len 128` |
+| MLX bf16 (NVFP4 native, FP8 values exact in bf16) | 8.38 | 31.9 | 14.4 | `bench/run.sh mlx-bf16 --n 128 --prompt-len 128` |
+
+Both on the GPU (Metal), batch 1, 128-token random prompt, 128 greedy tokens, 2026-12-20, commit 396bc35
+(bench/results.jsonl). Prefill: q8 305 tok/s, bf16 101 tok/s. Peak memory 75.2 / 81.2 GB.
+**Baseline to beat: MLX q8, 31.8 tok/s.** It already exceeds the CPU roofline (26.3), so a CPU-only
+engine cannot beat it on decode; beating it requires the GPU (Metal) path or fewer bytes/token
+(MTP speculation, lower-bit mamba projections). The bf16 variant reads ~4.4 GB/token more (FP8 held as
+bf16) and MLX's unquantized M=1 matmul path is slow; it is the accuracy reference, not a speed target.

@@ -14,3 +14,14 @@
 - Download: parent's `hf download ... --max-workers 16` (pid 61207) is the one running; link is ~8-10
   MB/s total, so ~2 h for 75 GB. Do not start a second downloader: two processes fight over locks
   and duplicate .incomplete files.
+
+## Update (weights landed, 71 GB, all 88 shards)
+- Baseline MLX q8: 31.83 tok/s decode (54.8% of GPU roofline 58.1, 121% of CPU roofline 26.3),
+  prefill 305 tok/s, 75 GB peak. MLX bf16: 8.38 tok/s. Logs: bench/logs/mlx_*.log.
+- Sanity: "What is the capital of France?" -> reasoning then "Paris" (bench/logs/mlx_gen.log).
+- MLX vs numpy ref: per-layer agreement on real weights (layers 1,2,8,9: cos >= 0.999998); full-model
+  p07 12 positions KL 0.00064. Golden eval/golden/*.npz ready (not committed, regenerate with
+  `eval/run.py golden`, ~5 min).
+- For C: engine must beat 31.8 tok/s to be faster than the native baseline; CPU roofline is 26.3, so
+  the CPU-asm path alone cannot. Plan for Metal for the bandwidth-heavy GEMVs or MTP speculation.
+- For D: FP8 mamba in/out are 43% of bytes/token; NVFP4 there would cut ~2.2 GB/token (eval-gated).

@@ -151,8 +151,9 @@ def build(fp8="bf16", model_dir=MODEL, n_layers=None):
             mx.eval([w for _, w in weights])
             print(f"  loaded layer {L} ({time.time()-t0:.0f}s)", file=sys.stderr)
     weights.append(("backbone.embeddings.weight", r.get(P + "backbone.embeddings.weight")))
-    weights.append(("backbone.norm_f.weight", r.get(P + "backbone.norm_f.weight")))
-    model.lm_head = fp8_linear(r, P + "lm_head")
+    if not n_layers:
+        weights.append(("backbone.norm_f.weight", r.get(P + "backbone.norm_f.weight")))
+        model.lm_head = fp8_linear(r, P + "lm_head")
     model.load_weights(weights, strict=False)
     if fp8 == "q8":
         for _, mod in model.named_modules():
@@ -190,7 +191,7 @@ def decode(model, ids, n, cache=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["gen", "bench", "golden"])
+    ap.add_argument("cmd", choices=["gen", "bench", "golden", "dump"])
     ap.add_argument("--prompt", default="The capital of France is")
     ap.add_argument("--n", type=int, default=64)
     ap.add_argument("--prompt-len", type=int, default=128)
@@ -206,11 +207,12 @@ def main():
         model.set_dtype(mx.float32)
     if a.cmd == "gen":
         tok = tokenizer()
-        ids = tok.apply_chat_template([{"role": "user", "content": a.prompt}], add_generation_prompt=True)
+        ids = tok.apply_chat_template([{"role": "user", "content": a.prompt}], add_generation_prompt=True,
+                                        tokenize=True, return_dict=False)
         t0 = time.time(); out = decode(model, ids, a.n); dt = time.time() - t0
         print(tok.decode(out)); print(f"{a.n/dt:.2f} tok/s incl. prefill", file=sys.stderr)
     elif a.cmd == "bench":
-        ids = list(np.random.default_rng(0).integers(1000, 100000, a.prompt_len))
+        ids = [int(v) for v in np.random.default_rng(0).integers(1000, 100000, a.prompt_len)]
         decode(model, ids[:16], 4)  # warm
         cache = model.make_cache()
         t0 = time.perf_counter(); l = model(mx.array(ids)[None], cache=cache); mx.eval(l)
@@ -225,6 +227,12 @@ def main():
         print(json.dumps({"engine": f"mlx-{a.fp8}", "prompt_tokens": a.prompt_len, "gen_tokens": a.n,
                           "prefill_tok_s": a.prompt_len / tp, "decode_tok_s": a.n / td,
                           "peak_mem_gb": mx.get_peak_memory() / 1e9}))
+    elif a.cmd == "dump":  # candidate logits for eval/run.py check: golden ids -> <out>/<name>.f32
+        os.makedirs(a.out, exist_ok=True)
+        for f in sorted(glob.glob(os.path.join(ROOT, "eval/golden/*.npz"))):
+            ids = [int(v) for v in np.load(f)["ids"]]
+            logits, _ = forward_all(model, ids)
+            logits.astype(np.float32).tofile(os.path.join(a.out, os.path.basename(f)[:-4] + ".f32"))
     else:
         files = sorted(glob.glob(os.path.join(a.ids_file, "*.json"))) if os.path.isdir(a.ids_file) else [a.ids_file]
         for f in files:

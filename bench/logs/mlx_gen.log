@@ -1,0 +1,24 @@
+  loaded layer 0 (0s)
+  loaded layer 8 (9s)
+  loaded layer 16 (15s)
+  loaded layer 24 (24s)
+  loaded layer 32 (32s)
+  loaded layer 40 (38s)
+  loaded layer 48 (39s)
+  loaded layer 56 (49s)
+  loaded layer 64 (62s)
+  loaded layer 72 (83s)
+  loaded layer 80 (100s)
+  model ready in 140s, active mem 77.7 GB
+The user is asking for the capital of France and wants the answer in one word.
+
+The capital of France is Paris.
+
+I should answer with just "Paris" to satisfy the one-word constraint.</think>Paris<|im_end|>
+</think>Paris<|im_end|>
+</think>Paris<|im_end|>
+</think>Paris<|im_end|>
+</think>Paris<|im_end|>
+</think>Paris<|im_end|>
+</think>
+6.86 tok/s incl. prefill

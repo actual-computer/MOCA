@@ -80,9 +80,14 @@ Single-threaded; engine partitions N. Kernels must not allocate.
 roofline_gpu_tok_s, pct_roofline}. Engines: `mlx` (baseline), `m5` (our engine: `engine/m5 --bench`).
 Our engine must accept `--model <dir> --prompt-ids <file> --n <N> --dump-logits <file.f32>`.
 
-## 6. Accuracy (eval/, A)
-- Golden: eval/golden/*.npz from the MLX baseline (FP8->bf16 exact dequant, NVFP4 native) on fixed
-  prompts, plus ref/ numpy fp32 forward for a few positions.
-- Gate for any engine/kernel change: per-position top-1 match >= 99% vs golden over the eval prompts,
-  mean KL(golden||engine) <= 0.01 nats, max |logit diff| reported. Lower-bit/pruning experiments (D)
-  must also report greedy-continuation agreement and KL; no accuracy claim without eval/run output.
+## 6. Accuracy (eval/, A) — v1.1
+- Golden: eval/golden/p00..p07.npz = MLX with exact weights (NVFP4 native, FP8 e4m3 values exact in bf16,
+  scale applied to output) and fp32 activations, 8 chat prompts + 32 greedy tokens each (434 positions).
+  `ref/.venv/bin/python eval/run.py golden`. Independently checked against ref/np_ref.py (pure numpy fp32,
+  formulas of §1): p07 first 12 positions KL mean 0.00064, max 0.0060, top-1 11/12 (one near-tie).
+- Candidate engines write float32 logits [T,V] for the golden ids to <dir>/<name>.f32
+  (`--dump-logits`), then `eval/run.py check --cand <dir>`.
+- Gate: mean KL(golden||cand) <= 0.005 nats AND top-1 agreement >= 98%. (v1 asked 99% top-1; the
+  exact-weight MLX run with bf16 activations scores 98.7%, so 99% would reject activation rounding alone.)
+  Measured: mlx-q8 top1 99.07% KL 0.0019 (pass); mlx-bf16-act top1 98.71% KL 0.0044 (pass).
+- Lower-bit/pruning experiments (D) report the same numbers; no accuracy claim without eval/run output.

@@ -44,7 +44,8 @@ def main():
         os.makedirs(os.path.join(HERE, "prompts"), exist_ok=True)
         blocks = open(os.path.join(HERE, "prompts.txt")).read().split("\n---\n")
         for i, p in enumerate(b.strip() for b in blocks if b.strip()):
-            ids = tok.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True)
+            ids = tok.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True,
+                                        tokenize=True, return_dict=False)
             json.dump(list(map(int, ids)), open(os.path.join(HERE, f"prompts/p{i:02d}.json"), "w"))
             print(f"p{i:02d}: {len(ids)} tokens")
     elif a.cmd == "golden":

@@ -1,0 +1,20 @@
+  loaded layer 0 (0s)
+  loaded layer 8 (8s)
+  loaded layer 16 (14s)
+  loaded layer 24 (21s)
+  loaded layer 32 (29s)
+  loaded layer 40 (34s)
+  loaded layer 48 (36s)
+  loaded layer 56 (42s)
+  loaded layer 64 (53s)
+  loaded layer 72 (70s)
+  loaded layer 80 (84s)
+  model ready in 113s, active mem 77.7 GB
+wrote /Users/s2/Repos/nemotron-m5/eval/golden/p00.npz: 60 positions
+wrote /Users/s2/Repos/nemotron-m5/eval/golden/p01.npz: 63 positions
+wrote /Users/s2/Repos/nemotron-m5/eval/golden/p02.npz: 59 positions
+wrote /Users/s2/Repos/nemotron-m5/eval/golden/p03.npz: 62 positions
+wrote /Users/s2/Repos/nemotron-m5/eval/golden/p04.npz: 90 positions
+wrote /Users/s2/Repos/nemotron-m5/eval/golden/p05.npz: 81 positions
+wrote /Users/s2/Repos/nemotron-m5/eval/golden/p06.npz: 62 positions
+wrote /Users/s2/Repos/nemotron-m5/eval/golden/p07.npz: 58 positions
