@@ -1,0 +1,56 @@
+{
+ "task": {
+  "id": 9,
+  "task": "Scroll down to the Danger zone and click 'Archive workspace'.",
+  "check": "log",
+  "want": "clicked:btn-archive"
+ },
+ "success": true,
+ "n_steps": 3,
+ "wall_s": 90.6,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task09_step0.png",
+   "model_output": "scroll(dy=1000)<|im_end|>",
+   "action": [
+    "scroll",
+    1000.0
+   ],
+   "vision_s": 0.005249977111816406,
+   "lm_wall_s": 16.39,
+   "prompt_tokens": 1149,
+   "gen_tokens": 10,
+   "success_after": false
+  },
+  {
+   "step": 1,
+   "screenshot": "task09_step1.png",
+   "model_output": "scroll(dy=1000)<|im_end|>",
+   "action": [
+    "scroll",
+    1000.0
+   ],
+   "vision_s": 0.8866157531738281,
+   "lm_wall_s": 18.13,
+   "prompt_tokens": 1163,
+   "gen_tokens": 10,
+   "success_after": false
+  },
+  {
+   "step": 2,
+   "screenshot": "task09_step2.png",
+   "model_output": "click(x=310, y=894)<|im_end|>",
+   "action": [
+    "click",
+    310.0,
+    894.0
+   ],
+   "vision_s": 0.7794198989868164,
+   "lm_wall_s": 17.58,
+   "prompt_tokens": 1174,
+   "gen_tokens": 14,
+   "success_after": true
+  }
+ ]
+}

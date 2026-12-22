@@ -1,0 +1,68 @@
+{
+ "task": {
+  "id": 10,
+  "task": "Sign in with username demo_user and password hunter2.",
+  "check": "log",
+  "want": "login:ok"
+ },
+ "success": false,
+ "n_steps": 4,
+ "wall_s": 176.8,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task10_step0.png",
+   "model_output": "write(\"demo_user\")<|im_end|>",
+   "action": [
+    "write",
+    "demo_user"
+   ],
+   "vision_s": 0.00946187973022461,
+   "lm_wall_s": 21.28,
+   "prompt_tokens": 1148,
+   "gen_tokens": 6,
+   "success_after": false
+  },
+  {
+   "step": 1,
+   "screenshot": "task10_step1.png",
+   "model_output": "write(\"hunter2\")<|im_end|>",
+   "action": [
+    "write",
+    "hunter2"
+   ],
+   "vision_s": 0.0075130462646484375,
+   "lm_wall_s": 20.63,
+   "prompt_tokens": 1158,
+   "gen_tokens": 7,
+   "success_after": false
+  },
+  {
+   "step": 2,
+   "screenshot": "task10_step2.png",
+   "model_output": "click(x=274, y=374)<|im_end|>",
+   "action": [
+    "click",
+    274.0,
+    374.0
+   ],
+   "vision_s": 0.007045269012451172,
+   "lm_wall_s": 18.21,
+   "prompt_tokens": 1166,
+   "gen_tokens": 14,
+   "success_after": false
+  },
+  {
+   "step": 3,
+   "screenshot": "task10_step3.png",
+   "model_output": "done()<|im_end|>",
+   "action": [
+    "done"
+   ],
+   "vision_s": 0.694040060043335,
+   "lm_wall_s": 16.54,
+   "prompt_tokens": 1181,
+   "gen_tokens": 3
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "task": {
+  "id": 4,
+  "task": "Open Billing from the left sidebar.",
+  "check": "log",
+  "want": "clicked:side-billing"
+ },
+ "success": true,
+ "n_steps": 1,
+ "wall_s": 41.1,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task04_step0.png",
+   "model_output": "click(54, 294)<|im_end|>",
+   "action": [
+    "click",
+    54.0,
+    294.0
+   ],
+   "vision_s": 0.008436918258666992,
+   "lm_wall_s": 18.94,
+   "prompt_tokens": 1145,
+   "gen_tokens": 11,
+   "success_after": true
+  }
+ ]
+}

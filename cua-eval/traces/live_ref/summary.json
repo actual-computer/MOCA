@@ -1,0 +1,243 @@
+[
+ {
+  "id": 1,
+  "task": "Click the Save button.",
+  "success": true,
+  "n_steps": 1,
+  "step_lm_s": [
+   16.17
+  ],
+  "step_vision_s": [
+   0.006990909576416016
+  ],
+  "actions": [
+   [
+    "click",
+    274.0,
+    568.0
+   ]
+  ]
+ },
+ {
+  "id": 2,
+  "task": "Click the purple tile.",
+  "success": true,
+  "n_steps": 1,
+  "step_lm_s": [
+   17.59
+  ],
+  "step_vision_s": [
+   0.007579326629638672
+  ],
+  "actions": [
+   [
+    "click",
+    472.0,
+    652.0
+   ]
+  ]
+ },
+ {
+  "id": 3,
+  "task": "Open the Reports page from the top navigation bar.",
+  "success": true,
+  "n_steps": 1,
+  "step_lm_s": [
+   20.74
+  ],
+  "step_vision_s": [
+   0.007196187973022461
+  ],
+  "actions": [
+   [
+    "click",
+    208.0,
+    33.0
+   ]
+  ]
+ },
+ {
+  "id": 4,
+  "task": "Open Billing from the left sidebar.",
+  "success": true,
+  "n_steps": 1,
+  "step_lm_s": [
+   18.94
+  ],
+  "step_vision_s": [
+   0.008436918258666992
+  ],
+  "actions": [
+   [
+    "click",
+    54.0,
+    294.0
+   ]
+  ]
+ },
+ {
+  "id": 5,
+  "task": "In the contact form, enter the full name Ada Lovelace.",
+  "success": true,
+  "n_steps": 2,
+  "step_lm_s": [
+   19.65,
+   21.94
+  ],
+  "step_vision_s": [
+   0.005388021469116211,
+   0.009467840194702148
+  ],
+  "actions": [
+   [
+    "click",
+    363.0,
+    878.0,
+    "fraction"
+   ],
+   [
+    "write",
+    "Ada Lovelace"
+   ]
+  ]
+ },
+ {
+  "id": 6,
+  "task": "In the contact form, set the email to ada@example.com.",
+  "success": true,
+  "n_steps": 2,
+  "step_lm_s": [
+   17.27,
+   17.57
+  ],
+  "step_vision_s": [
+   0.006619930267333984,
+   0.7651858329772949
+  ],
+  "actions": [
+   [
+    "click",
+    362.0,
+    960.0
+   ],
+   [
+    "write",
+    "ada@example.com"
+   ]
+  ]
+ },
+ {
+  "id": 7,
+  "task": "In the contact form, choose Japan as the country.",
+  "success": false,
+  "n_steps": 3,
+  "step_lm_s": [
+   16.63,
+   17.35,
+   16.89
+  ],
+  "step_vision_s": [
+   0.00977778434753418,
+   0.009631872177124023,
+   0.00865793228149414
+  ],
+  "actions": [
+   [
+    "click",
+    258.0,
+    878.0
+   ],
+   [
+    "write",
+    "Japan"
+   ],
+   [
+    "done"
+   ]
+  ]
+ },
+ {
+  "id": 8,
+  "task": "Tick the 'Subscribe to newsletter' checkbox.",
+  "success": false,
+  "n_steps": 1,
+  "step_lm_s": [
+   17.21
+  ],
+  "step_vision_s": [
+   0.008366823196411133
+  ],
+  "actions": [
+   [
+    "done"
+   ]
+  ]
+ },
+ {
+  "id": 9,
+  "task": "Scroll down to the Danger zone and click 'Archive workspace'.",
+  "success": true,
+  "n_steps": 3,
+  "step_lm_s": [
+   16.39,
+   18.13,
+   17.58
+  ],
+  "step_vision_s": [
+   0.005249977111816406,
+   0.8866157531738281,
+   0.7794198989868164
+  ],
+  "actions": [
+   [
+    "scroll",
+    1000.0
+   ],
+   [
+    "scroll",
+    1000.0
+   ],
+   [
+    "click",
+    310.0,
+    894.0
+   ]
+  ]
+ },
+ {
+  "id": 10,
+  "task": "Sign in with username demo_user and password hunter2.",
+  "success": false,
+  "n_steps": 4,
+  "step_lm_s": [
+   21.28,
+   20.63,
+   18.21,
+   16.54
+  ],
+  "step_vision_s": [
+   0.00946187973022461,
+   0.0075130462646484375,
+   0.007045269012451172,
+   0.694040060043335
+  ],
+  "actions": [
+   [
+    "write",
+    "demo_user"
+   ],
+   [
+    "write",
+    "hunter2"
+   ],
+   [
+    "click",
+    274.0,
+    374.0
+   ],
+   [
+    "done"
+   ]
+  ]
+ }
+]

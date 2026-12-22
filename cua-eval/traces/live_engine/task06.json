@@ -1,0 +1,58 @@
+{
+ "task": {
+  "id": 6,
+  "task": "In the contact form, set the email to ada@example.com.",
+  "check": "value",
+  "sel": "#email",
+  "want": "ada@example.com"
+ },
+ "success": true,
+ "n_steps": 3,
+ "wall_s": 961.8,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task06_step0.png",
+   "model_output": "write(\"ada@example.com\")<|im_end|>",
+   "action": [
+    "write",
+    "ada@example.com"
+   ],
+   "vision_s": 434.164,
+   "lm_wall_s": 18.96,
+   "prompt_tokens": 1150,
+   "gen_tokens": 7,
+   "success_after": false
+  },
+  {
+   "step": 1,
+   "screenshot": "task06_step1.png",
+   "model_output": "click(x=0.362, y=0.966)<|im_end|>",
+   "action": [
+    "click",
+    362.0,
+    966.0,
+    "fraction"
+   ],
+   "vision_s": 440.035,
+   "lm_wall_s": 19.52,
+   "prompt_tokens": 1161,
+   "gen_tokens": 18,
+   "success_after": false
+  },
+  {
+   "step": 2,
+   "screenshot": "task06_step2.png",
+   "model_output": "write(\"ada@example.com\")<|im_end|>",
+   "action": [
+    "write",
+    "ada@example.com"
+   ],
+   "vision_s": 399.6,
+   "lm_wall_s": 17.75,
+   "prompt_tokens": 1180,
+   "gen_tokens": 7,
+   "success_after": true
+  }
+ ]
+}

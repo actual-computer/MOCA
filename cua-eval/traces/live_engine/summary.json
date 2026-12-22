@@ -1,0 +1,72 @@
+[
+ {
+  "id": 1,
+  "task": "Click the Save button.",
+  "success": true,
+  "n_steps": 1,
+  "step_lm_s": [
+   19.81
+  ],
+  "step_vision_s": [
+   434.164
+  ],
+  "actions": [
+   [
+    "click",
+    274.0,
+    568.0
+   ]
+  ]
+ },
+ {
+  "id": 3,
+  "task": "Open the Reports page from the top navigation bar.",
+  "success": true,
+  "n_steps": 1,
+  "step_lm_s": [
+   18.65
+  ],
+  "step_vision_s": [
+   434.164
+  ],
+  "actions": [
+   [
+    "click",
+    208.0,
+    32.0
+   ]
+  ]
+ },
+ {
+  "id": 6,
+  "task": "In the contact form, set the email to ada@example.com.",
+  "success": true,
+  "n_steps": 3,
+  "step_lm_s": [
+   18.96,
+   19.52,
+   17.75
+  ],
+  "step_vision_s": [
+   434.164,
+   440.035,
+   399.6
+  ],
+  "actions": [
+   [
+    "write",
+    "ada@example.com"
+   ],
+   [
+    "click",
+    362.0,
+    966.0,
+    "fraction"
+   ],
+   [
+    "write",
+    "ada@example.com"
+   ]
+  ]
+ }
+]

@@ -1,0 +1,36 @@
+[
+ {
+  "id": "desktop_6",
+  "orig_wh": [
+   960,
+   540
+  ],
+  "resized_hw": [
+   544,
+   960
+  ],
+  "image_tokens": 510,
+  "engine_vs_ref_cpu_rel_l2": 4.616366823029239e-06,
+  "mps_vs_ref_cpu_rel_l2": 1.9294909634481883e-06,
+  "engine_vs_mps_rel_l2": 4.565683411783539e-06,
+  "engine_vision_s": 106.267,
+  "ref_cpu_fp32_s": 3.297122001647949
+ },
+ {
+  "id": "desktop_183",
+  "orig_wh": [
+   1600,
+   1116
+  ],
+  "resized_hw": [
+   1120,
+   1600
+  ],
+  "image_tokens": 1750,
+  "engine_vs_ref_cpu_rel_l2": 9.629407941247337e-06,
+  "mps_vs_ref_cpu_rel_l2": 1.9023099184778403e-06,
+  "engine_vs_mps_rel_l2": 9.693869287730195e-06,
+  "engine_vision_s": 927.537,
+  "ref_cpu_fp32_s": 23.113200902938843
+ }
+]

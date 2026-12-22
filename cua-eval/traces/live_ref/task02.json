@@ -1,0 +1,28 @@
+{
+ "task": {
+  "id": 2,
+  "task": "Click the purple tile.",
+  "check": "log",
+  "want": "clicked:tile-purple"
+ },
+ "success": true,
+ "n_steps": 1,
+ "wall_s": 57.5,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task02_step0.png",
+   "model_output": "click(472, 652)<|im_end|>",
+   "action": [
+    "click",
+    472.0,
+    652.0
+   ],
+   "vision_s": 0.007579326629638672,
+   "lm_wall_s": 17.59,
+   "prompt_tokens": 1142,
+   "gen_tokens": 12,
+   "success_after": true
+  }
+ ]
+}

@@ -96,6 +96,10 @@ def run(args):
         items = keep
     if args.limit: items = items[: args.limit]
     out = CUA / f"out/ground_{args.set}_{args.lm}_{args.vision}.jsonl"
+    if args.redo_truncated:   # re-run answers cut off by the token budget (no <|im_end|>) with a larger budget
+        trunc = {json.loads(l)["id"] for l in open(out) if "<|im_end|>" not in json.loads(l)["answer"]}
+        items = [it for it in items if it["id"] in trunc]
+        out = out.with_name(out.stem + "_redo.jsonl")
     done = {json.loads(l)["id"] for l in open(out)} if out.exists() else set()
     rv = None
     if args.vision == "ref":
@@ -149,6 +153,8 @@ def mlx_score(args):
     """Score mlx_ref.py outputs and compare item-by-item with the engine run (same vision rows)."""
     items = {it["id"]: it for it in json.load(open(CUA / f"out/subset_{args.set}.json"))}
     eng = {json.loads(l)["id"]: json.loads(l) for l in open(CUA / f"out/ground_{args.set}_engine_ref.jsonl")}
+    rp = CUA / f"out/ground_{args.set}_engine_ref_redo.jsonl"
+    if rp.exists(): eng.update({json.loads(l)["id"]: json.loads(l) for l in open(rp)})
     rows = []
     for l in open(CUA / f"out/mlx_{args.set}.jsonl"):
         r = json.loads(l); it = items[r["id"]]; e = eng.get(r["id"])
@@ -172,6 +178,13 @@ def mlx_score(args):
 def score(paths):
     for p in paths:
         rs = [json.loads(l) for l in open(p)]
+        redo = Path(p).with_name(Path(p).stem + "_redo.jsonl")
+        if redo.exists():   # answers truncated at the first budget, re-run with a larger one
+            rd = {json.loads(l)["id"]: json.loads(l) for l in open(redo)}
+            print(f"  merged {len(rd)} re-runs of budget-truncated answers from {redo.name}")
+            rs = [rd.get(r["id"], r) for r in rs]
+        trunc = sum("<|im_end|>" not in r["answer"] for r in rs)
+        print(f"  answers still truncated: {trunc}")
         by = collections.defaultdict(list)
         for r in rs: by[r["stratum"]].append(r)
         n = len(rs); h = sum(r["hit_norm1000"] for r in rs); ha = sum(r["hit_abs"] for r in rs)
@@ -191,6 +204,7 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--max-new", type=int, default=160)
     ap.add_argument("--pick-per-stratum", type=int, default=0)
+    ap.add_argument("--redo-truncated", action="store_true")
     ap.add_argument("paths", nargs="*")
     a = ap.parse_args()
     if a.cmd == "subset":

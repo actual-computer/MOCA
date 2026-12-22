@@ -1,0 +1,55 @@
+{
+ "task": {
+  "id": 7,
+  "task": "In the contact form, choose Japan as the country.",
+  "check": "value",
+  "sel": "#country",
+  "want": "Japan"
+ },
+ "success": false,
+ "n_steps": 3,
+ "wall_s": 70.1,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task07_step0.png",
+   "model_output": "click(258, 878)<|im_end|>",
+   "action": [
+    "click",
+    258.0,
+    878.0
+   ],
+   "vision_s": 0.00977778434753418,
+   "lm_wall_s": 16.63,
+   "prompt_tokens": 1148,
+   "gen_tokens": 12,
+   "success_after": false
+  },
+  {
+   "step": 1,
+   "screenshot": "task07_step1.png",
+   "model_output": "write(\"Japan\")<|im_end|>",
+   "action": [
+    "write",
+    "Japan"
+   ],
+   "vision_s": 0.009631872177124023,
+   "lm_wall_s": 17.35,
+   "prompt_tokens": 1164,
+   "gen_tokens": 5,
+   "success_after": false
+  },
+  {
+   "step": 2,
+   "screenshot": "task07_step2.png",
+   "model_output": "done()<|im_end|>",
+   "action": [
+    "done"
+   ],
+   "vision_s": 0.00865793228149414,
+   "lm_wall_s": 16.89,
+   "prompt_tokens": 1170,
+   "gen_tokens": 3
+  }
+ ]
+}

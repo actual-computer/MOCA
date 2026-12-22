@@ -1,0 +1,25 @@
+[
+ {
+  "image": "out/app_1280.png",
+  "orig_wh": [
+   1280,
+   800
+  ],
+  "resized_hw": [
+   800,
+   1280
+  ],
+  "image_tokens": 1000,
+  "rows_engine": 1000,
+  "rows_ref": 1000,
+  "rel_l2": 9.171225428872276e-06,
+  "max_abs": 0.000396728515625,
+  "ref_absmax": 19.124542236328125,
+  "cos_min": 0.9999997615814209,
+  "cos_mean": 1.0,
+  "engine_vision_s": 251.225,
+  "engine_threads": 18,
+  "ref_torch_fp32_cpu_s": 9.143615007400513,
+  "torch_threads": 6
+ }
+]

@@ -1,0 +1,44 @@
+{
+ "task": {
+  "id": 5,
+  "task": "In the contact form, enter the full name Ada Lovelace.",
+  "check": "value",
+  "sel": "#fullname",
+  "want": "Ada Lovelace"
+ },
+ "success": true,
+ "n_steps": 2,
+ "wall_s": 78.4,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task05_step0.png",
+   "model_output": "click(x=0.363, y=0.878)<|im_end|>",
+   "action": [
+    "click",
+    363.0,
+    878.0,
+    "fraction"
+   ],
+   "vision_s": 0.005388021469116211,
+   "lm_wall_s": 19.65,
+   "prompt_tokens": 1151,
+   "gen_tokens": 18,
+   "success_after": false
+  },
+  {
+   "step": 1,
+   "screenshot": "task05_step1.png",
+   "model_output": "write(\"Ada Lovelace\")<|im_end|>",
+   "action": [
+    "write",
+    "Ada Lovelace"
+   ],
+   "vision_s": 0.009467840194702148,
+   "lm_wall_s": 21.94,
+   "prompt_tokens": 1173,
+   "gen_tokens": 9,
+   "success_after": true
+  }
+ ]
+}

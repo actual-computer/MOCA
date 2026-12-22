@@ -1,0 +1,25 @@
+{
+ "task": {
+  "id": 8,
+  "task": "Tick the 'Subscribe to newsletter' checkbox.",
+  "check": "checked",
+  "sel": "#newsletter"
+ },
+ "success": false,
+ "n_steps": 1,
+ "wall_s": 23.6,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task08_step0.png",
+   "model_output": "done()<|im_end|>",
+   "action": [
+    "done"
+   ],
+   "vision_s": 0.008366823196411133,
+   "lm_wall_s": 17.21,
+   "prompt_tokens": 1147,
+   "gen_tokens": 3
+  }
+ ]
+}
