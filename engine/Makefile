@@ -12,7 +12,7 @@ EXTRA += -DHAVE_METAL
 LIBS = ../metal/build/libnm5metal.a -framework Metal -framework Foundation
 endif
 
-all: m5 build/test_tiny
+all: m5 build/test_tiny build/visbench
 build/%.o: %.c engine.h | build
 	$(CC) $(CFLAGS) -c $< -o $@
 build/k/%.o: ../kernels/%.S | build
@@ -22,6 +22,8 @@ build/k/%.o: ../kernels/%.c | build
 m5: build/main.o $(OBJ) $(KOBJ)
 	$(CC) $(CFLAGS) $^ -o $@ -lm $(LIBS)
 build/test_tiny: test/test_tiny.c $(OBJ) $(KOBJ)
+	$(CC) $(CFLAGS) $^ -o $@ -lm $(LIBS)
+build/visbench: test/visbench.c $(OBJ) $(KOBJ)
 	$(CC) $(CFLAGS) $^ -o $@ -lm $(LIBS)
 test/tiny/model.bin:
 	uv run --python 3.13 --with torch --with "transformers>=5" --with numpy test/tiny_golden.py test/tiny

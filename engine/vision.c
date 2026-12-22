@@ -4,6 +4,79 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#ifdef HAVE_METAL
+#include "../metal/nm5_metal.h"
+#include "../metal/nm5_vis.h"
+#include <sys/time.h>
+int metal_wrap_once(model *m);
+static double vnow(void) { struct timeval t; gettimeofday(&t, NULL); return t.tv_sec + t.tv_usec * 1e-6; }
+
+// GPU tower (metal/vis.metal): x0 [T,C] holds cls/register rows and the position embedding of the patch rows.
+// NM5_VIS_PREC=h: half GEMM inputs (qkv/fc1/fc2) and half attention; default f32 activations (parity ~1e-6).
+static int vision_metal(model *m, const float *patches, const float *x0, int rows, int cols, float *out) {
+  static float *vec; static int vec_L;          // fp32 small params, cached per model
+  static float *x, *xn, *qkv, *Qb, *Kb, *Vb, *S, *Oh, *att, *hb, *tmp, *ps, *ph, *po, *pat; static uint16_t *Ph, *hbh; static size_t capT;
+  int P = m->v_patch, C = m->v_hidden, NH = m->v_heads, pre = m->v_prefix, MLP = m->v_mlp, NL = m->v_layers;
+  int npt = rows * cols, T = pre + npt, PD = 3 * P * P, C4 = 4 * C, nout = npt / 4;
+  int PH = (int)m->p_l1->shape[0], HO = (int)m->p_l2->shape[0];
+  const char *pr = getenv("NM5_VIS_PREC"); int hp = pr && pr[0] == 'h', ha = pr && (pr[0] == 'h' || pr[0] == 'a');
+  if (pr && pr[0] == 'g') hp = 1;   // g: half GEMM inputs only; a: half attention only; h: both
+  int hm = hp ? 7 : 0; if (getenv("NM5_VIS_HMASK")) hm = atoi(getenv("NM5_VIS_HMASK"));   // bit0 qkv, bit1 fc1, bit2 fc2 half inputs
+  if (metal_wrap_once(m) || nm5_vis_init()) return -1;
+  if (!vec || vec_L != NL) {
+    size_t per = 6 * (size_t)C + 3 * C + MLP, n = (size_t)NL * per + 2 * C + C4 + (MLP > C4 ? MLP : C4) + PH + HO;
+    vec = nm5_mtl_alloc(n * 4); vec_L = NL; float *v = vec;
+    tensor *const *L1[8] = {m->v_n1w, m->v_n1b, m->v_qkv_b, m->v_proj_b, m->v_n2w, m->v_n2b, m->v_fc1_b, m->v_fc2_b};
+    int len[8] = {C, C, 3 * C, C, C, C, MLP, C};
+    for (int L = 0; L < NL; L++) for (int j = 0; j < 8; j++) { to_f32(L1[j][L], v); v += len[j]; }
+    if (m->v_fln_w) { to_f32(m->v_fln_w, v); to_f32(m->v_fln_b, v + C); }
+    v += 2 * C; to_f32(m->p_norm, v);   // then zeros (bias for no-bias linears)
+  }
+  if ((size_t)T > capT) {
+    size_t t = T; capT = t;
+    x = nm5_mtl_alloc(t * C * 4); xn = nm5_mtl_alloc(t * C * 4); qkv = nm5_mtl_alloc(t * 3 * C * 4);
+    Qb = nm5_mtl_alloc(t * C * 4); Kb = nm5_mtl_alloc(t * C * 4); Vb = nm5_mtl_alloc(t * C * 4);
+    S = nm5_mtl_alloc((size_t)NH * t * t * 4); Ph = nm5_mtl_alloc((size_t)NH * t * t * 2);
+    Oh = nm5_mtl_alloc(t * C * 4); att = nm5_mtl_alloc(t * C * 4); hb = nm5_mtl_alloc(t * MLP * 4); hbh = nm5_mtl_alloc(t * MLP * 2);
+    tmp = nm5_mtl_alloc(t * C * 4); pat = nm5_mtl_alloc(t * PD * 4);
+    ps = nm5_mtl_alloc(t / 4 * C4 * 4 + 4096); ph = nm5_mtl_alloc(t / 4 * PH * 4 + 4096); po = nm5_mtl_alloc(t / 4 * HO * 4 + 4096);
+  }
+  size_t per = 6 * (size_t)C + 3 * C + MLP;
+  float *fln = vec + (size_t)NL * per, *pnw = fln + 2 * C, *zero = pnw + C4;
+  memcpy(x, x0, (size_t)T * C * 4); memcpy(pat, patches, (size_t)npt * PD * 4);
+  double t0 = vnow(), gpu = 0;
+  nm5_vis_begin();
+  nm5_vis_gemm(pat, 0, npt, PD, m->v_embed->data, C, tmp);
+  nm5_vis_bias_act(tmp, zero, x + (size_t)pre * C, NULL, npt, C, 0);
+  for (int L = 0; L < NL; L++) {
+    float *v = vec + (size_t)L * per, *n1w = v, *n1b = v + C, *qb = v + 2 * C, *pb = v + 5 * C, *n2w = v + 6 * C, *n2b = v + 7 * C,
+          *b1 = v + 8 * C, *b2 = v + 8 * C + MLP;
+    nm5_vis_norm(x, n1w, n1b, xn, hm & 1, T, C, 0, m->v_eps);
+    nm5_vis_gemm(xn, hm & 1, T, C, m->v_qkv_w[L]->data, 3 * C, qkv);
+    if (!getenv("NM5_VIS_SKIPATT")) nm5_vis_attn(qkv, qb, T, C, NH, ha, ha, Qb, Kb, Vb, S, Ph, Oh, att);
+    nm5_vis_gemm(att, 0, T, C, m->v_proj_w[L]->data, C, tmp);
+    nm5_vis_bias_act(tmp, pb, x, NULL, T, C, 0);
+    nm5_vis_norm(x, n2w, n2b, xn, (hm >> 1) & 1, T, C, 0, m->v_eps);
+    nm5_vis_gemm(xn, (hm >> 1) & 1, T, C, m->v_fc1_w[L]->data, MLP, hb);
+    nm5_vis_bias_act(hb, b1, NULL, hm & 4 ? hbh : NULL, T, MLP, 1);
+    nm5_vis_gemm(hm & 4 ? (void *)hbh : (void *)hb, (hm >> 2) & 1, T, MLP, m->v_fc2_w[L]->data, C, tmp);
+    nm5_vis_bias_act(tmp, b2, x, NULL, T, C, 0);
+    if (L % 8 == 7) nm5_vis_flush();
+  }
+  float *f = x + (size_t)pre * C;
+  if (m->v_fln_w) nm5_vis_norm(f, fln, fln + C, f, 0, npt, C, 0, m->v_eps);
+  nm5_vis_shuffle(f, ps, rows, cols, C);
+  nm5_vis_norm(ps, pnw, NULL, ps, 0, nout, C4, 1, 1e-5f);
+  nm5_vis_gemm(ps, 0, nout, C4, m->p_l1->data, PH, ph);
+  nm5_vis_bias_act(ph, zero, NULL, NULL, nout, PH, 2);
+  nm5_vis_gemm(ph, 0, nout, PH, m->p_l2->data, HO, po);
+  gpu = nm5_vis_end();
+  memcpy(out, po, (size_t)nout * HO * 4);
+  if (getenv("NM5_DBG")) fprintf(stderr, "vision metal: T=%d %.1f ms wall (last cb %.1f ms GPU), prec %s\n", T, (vnow() - t0) * 1e3, gpu, hp ? "half" : "f32");
+  return nout;
+}
+#endif
 
 static void layernorm(float *y, const float *x, const float *w, const float *b, int n, float eps) {
   double mu = 0, var = 0;
@@ -52,6 +125,13 @@ int vision_encode(model *m, const float *pix, int Hp, int Wp, float *out) {
             pp[(ch * P + py) * P + px] = (v - m->norm_mean[ch]) / m->norm_std[ch];
           }
     }
+#ifdef HAVE_METAL
+  extern int g_metal; const char *vb = getenv("NM5_VISION");
+  const char *bk = getenv("NM5_BACKEND");
+  int use_gpu = (vb ? !strcmp(vb, "metal") : (g_metal || (bk && !strcmp(bk, "metal")))) && m->v_embed->fmt == F_BF16 && m->v_qkv_w[0]->fmt == F_BF16 &&
+                m->v_fc1_w[0]->fmt == F_BF16 && m->p_l1->fmt == F_BF16 && m->p_l2->fmt == F_BF16;
+  if (use_gpu) memset(x + (size_t)pre * C, 0, (size_t)npt * C * 4); else
+#endif
   linear(m->v_embed, patches, npt, x + (size_t)pre * C);
   // CPE position embedding: resize to max(rows,cols)^2, crop, resize to (rows, cols) if needed
   int S = m->v_pos_side, md = rows > cols ? rows : cols;
@@ -61,7 +141,11 @@ int vision_encode(model *m, const float *pix, int Hp, int Wp, float *out) {
   for (int r = 0; r < rows; r++) memcpy(p2 + (size_t)r * cols * C, p1 + (size_t)r * md * C, (size_t)cols * C * 4);
   for (size_t i = 0; i < (size_t)npt * C; i++) x[(size_t)pre * C + i] += p2[i];
   float *cls = f32_copy(m->v_cls); memcpy(x, cls, (size_t)pre * C * 4);
-  free(pos); free(p1); free(p2); free(cls); free(patches);
+  free(pos); free(p1); free(p2); free(cls);
+#ifdef HAVE_METAL
+  if (use_gpu) { int r = vision_metal(m, patches, x, rows, cols, out); free(patches); free(x); return r; }
+#endif
+  free(patches);
 
   float *xn = malloc((size_t)T * C * 4), *qkv = malloc((size_t)T * 3 * C * 4), *att = malloc((size_t)T * C * 4);
   float *o = malloc((size_t)T * C * 4), *hb = malloc((size_t)T * MLP * 4);

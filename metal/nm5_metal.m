@@ -33,7 +33,9 @@ static id<MTLComputePipelineState> pso(id<MTLLibrary> lib, const char *name) {
   return p;
 }
 
+static int mtl_inited;
 int nm5_mtl_init(const char *path) {
+  if (mtl_inited) return 0;
   dev = MTLCreateSystemDefaultDevice();
   if (!dev) return -1;
   q = [dev newCommandQueue];
@@ -58,7 +60,8 @@ int nm5_mtl_init(const char *path) {
   if (getenv("NM5_NV_SG")) NV_SG = atoi(getenv("NM5_NV_SG"));
   argmem = nm5_mtl_alloc(ARGSZ);
   for (int i = 0; i < nR; i++) if ((uintptr_t)argmem == R[i].base) argbuf = R[i].buf;
-  return P_nv && P_fp8 && P_bf && P_ssm && P_attn ? 0 : -1;
+  mtl_inited = P_nv && P_fp8 && P_bf && P_ssm && P_attn;
+  return mtl_inited ? 0 : -1;
 }
 
 const char *nm5_mtl_device_name(void) {
@@ -477,3 +480,10 @@ void nm5_mtl_touch(const void *base, size_t len) {   // whole range must be insi
   [enc setBytes:&np length:8 atIndex:2];
   [enc dispatchThreads:MTLSizeMake(np, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
+
+// ---- exported for nm5_vis.m (vision tower): pointer -> (MTLBuffer, offset), device ----
+void *nm5_mtl_resolve(const void *p, size_t n, size_t *off) {
+  NSUInteger o; id<MTLBuffer> b = res_span((uintptr_t)p, (uintptr_t)p + (n ? n : 1), &o); *off = o; return (__bridge void *)b;
+}
+void *nm5_mtl_device(void) { return (__bridge void *)dev; }
+int nm5_mtl_ready(void) { return dev != nil; }

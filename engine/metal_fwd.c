@@ -89,9 +89,17 @@ static void warmup(model *m) {
   fprintf(stderr, "metal: warm-up %.2f s\n", now_s() - t0);
 }
 
-int metal_init(model *m, int ctx) {
+// Device init + zero-copy wrap of the model map, once (shared by the vision tower and the LM forward).
+int metal_wrap_once(model *m) {
+  static const void *wrapped;
   if (nm5_mtl_init(getenv("NM5_METALLIB") ? getenv("NM5_METALLIB") : "metal/build/nm5.metallib")) return -1;
+  if (wrapped == m->map) return 0;
   if (nm5_mtl_wrap((void *)m->map, m->map_bytes)) return -1;
+  wrapped = m->map; return 0;
+}
+
+int metal_init(model *m, int ctx) {
+  if (metal_wrap_once(m)) return -1;
   G.ctx = ctx; int H = m->H, NL = m->n_layers;
   G.L = calloc(NL, sizeof(mlayer)); if (!m->norm_fw) m->norm_fw = f32_copy(m->norm_f);
   G.normf = dup_f(m->norm_fw, H);

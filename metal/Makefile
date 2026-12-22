@@ -9,7 +9,12 @@ $(B)/nm5.metallib: $(B)/nm5.air
 $(B)/nm5_metal.o: nm5_metal.m nm5_metal.h
 	@mkdir -p $(B)
 	clang -O2 -fobjc-arc -c $< -o $@
-$(B)/libnm5metal.a: $(B)/nm5_metal.o
+$(B)/vis_src.h: vis.metal
+	@mkdir -p $(B)
+	xxd -i $< > $@
+$(B)/nm5_vis.o: nm5_vis.m nm5_vis.h $(B)/vis_src.h
+	clang -O2 -fobjc-arc -c $< -o $@
+$(B)/libnm5metal.a: $(B)/nm5_metal.o $(B)/nm5_vis.o
 	ar rcs $@ $^
 $(B)/mbench: mbench.c $(B)/libnm5metal.a
 	clang -O2 -o $@ mbench.c $(B)/libnm5metal.a -framework Metal -framework Foundation
