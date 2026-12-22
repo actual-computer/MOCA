@@ -37,10 +37,14 @@ static int vision_metal(model *m, const float *patches, const float *x0, int row
     size_t t = T; capT = t;
     x = nm5_mtl_alloc(t * C * 4); xn = nm5_mtl_alloc(t * C * 4); qkv = nm5_mtl_alloc(t * 3 * C * 4);
     Qb = nm5_mtl_alloc(t * C * 4); Kb = nm5_mtl_alloc(t * C * 4); Vb = nm5_mtl_alloc(t * C * 4);
-    S = nm5_mtl_alloc((size_t)NH * t * t * 4); Ph = nm5_mtl_alloc((size_t)NH * t * t * 2);
+    S = NULL; Ph = NULL;   // full score matrices only for the unfused attention (half or NM5_VIS_NOFLASH)
     Oh = nm5_mtl_alloc(t * C * 4); att = nm5_mtl_alloc(t * C * 4); hb = nm5_mtl_alloc(t * MLP * 4); hbh = nm5_mtl_alloc(t * MLP * 2);
     tmp = nm5_mtl_alloc(t * C * 4); pat = nm5_mtl_alloc(t * PD * 4);
     ps = nm5_mtl_alloc(t / 4 * C4 * 4 + 4096); ph = nm5_mtl_alloc(t / 4 * PH * 4 + 4096); po = nm5_mtl_alloc(t / 4 * HO * 4 + 4096);
+  }
+  static size_t capS;
+  if ((ha || getenv("NM5_VIS_NOFLASH")) && (size_t)T > capS) {
+    capS = T; S = nm5_mtl_alloc((size_t)NH * T * T * 4); Ph = nm5_mtl_alloc((size_t)NH * T * T * 2);
   }
   size_t per = 6 * (size_t)C + 3 * C + MLP;
   float *fln = vec + (size_t)NL * per, *pnw = fln + 2 * C, *zero = pnw + C4;

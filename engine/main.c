@@ -94,16 +94,6 @@ int main(int argc, char **argv) {
   for (int i = 0; i < T; i++) if (ids[i] < 0 || ids[i] >= m.vocab) { fprintf(stderr, "token id %d out of range\n", ids[i]); return 1; }
   if (!ctx) ctx = T + n + 8;
   float *x = malloc((size_t)T * m.H * 4); embed_tokens(&m, ids, T, x);
-  double tvis = 0;
-  if (img) {
-    int H = ih, W = iw; float *px = read_image(img, &H, &W);
-    float *ve = malloc((size_t)(H / 32) * (W / 32) * m.H * 4);
-    double tv = now_s(); int nv = vision_encode(&m, px, H, W, ve); tvis = now_s() - tv;
-    if (nv < 0) { fprintf(stderr, "vision_encode failed (%d): image must be HxW multiples of 32\n", nv); return 1; }
-    int k = 0; for (int i = 0; i < T; i++) if (ids[i] == m.img_token) { if (k < nv) memcpy(x + (size_t)i * m.H, ve + (size_t)k * m.H, m.H * 4); k++; }
-    if (k != nv) fprintf(stderr, "warn: prompt has %d image tokens, vision produced %d rows\n", k, nv);
-    free(px); free(ve);
-  }
   state *s = state_new(&m, ctx);
   { extern int g_metal; int metal_init(model *m, int ctx); const char *b = getenv("NM5_BACKEND");
     if (b && !strcmp(b, "metal")) {
@@ -115,6 +105,16 @@ int main(int argc, char **argv) {
       fprintf(stderr, "built without Metal (make METAL=1)\n"); return 1;
 #endif
     } }
+  double tvis = 0;
+  if (img) {
+    int H = ih, W = iw; float *px = read_image(img, &H, &W);
+    float *ve = malloc((size_t)(H / 32) * (W / 32) * m.H * 4);
+    double tv = now_s(); int nv = vision_encode(&m, px, H, W, ve); tvis = now_s() - tv;
+    if (nv < 0) { fprintf(stderr, "vision_encode failed (%d): image must be HxW multiples of 32\n", nv); return 1; }
+    int k = 0; for (int i = 0; i < T; i++) if (ids[i] == m.img_token) { if (k < nv) memcpy(x + (size_t)i * m.H, ve + (size_t)k * m.H, m.H * 4); k++; }
+    if (k != nv) fprintf(stderr, "warn: prompt has %d image tokens, vision produced %d rows\n", k, nv);
+    free(px); free(ve);
+  }
   if (dumpp) {   // all prompt-position logits, then exit (accuracy eval path)
     float *lg = malloc((size_t)T * m.vocab * 4);
     forward(&m, s, x, T, NULL, lg, T);
@@ -122,17 +122,18 @@ int main(int argc, char **argv) {
     fprintf(stderr, "wrote %d x %d prompt logits to %s\n", T, m.vocab, dumpp);
     return 0;
   }
-  g_prof_on = bench;
+  g_prof_on = bench; double tgen0 = now_s();
   FILE *df = dump ? fopen(dump, "wb") : NULL;
   int *out = malloc(sizeof(int) * (n + 2)); double stt[4];
   int ng = generate(&m, s, ids, x, T, n, temp, top_p, seed, spec, eos, out, stt, df ? dump_cb : NULL, df);
-  if (df) fclose(df);
+  double tgen = now_s() - tgen0; if (df) fclose(df);
   for (int i = 0; i < ng; i++) printf("%d%c", out[i], i + 1 < ng ? ' ' : '\n');
   double dec = ng > 1 ? (ng - 1) / stt[1] : 0;
   if (bench)
     printf("{\"engine\":\"m5\",\"kernels\":\"%s\",\"threads\":%d,\"spec\":%d,\"prompt_tokens\":%d,\"gen_tokens\":%d,"
            "\"load_s\":%.3f,\"vision_s\":%.3f,\"prefill_tok_s\":%.2f,\"decode_tok_s\":%.3f,\"decode_forward_calls\":%.0f,"
-           "\"draft_accepted\":%.0f,", KS.name, g_threads, spec && m.has_mtp, T, ng, tload, tvis, T / stt[0], dec, stt[2], stt[3]);
+           "\"draft_accepted\":%.0f,\"prefill_s\":%.3f,\"gen_s\":%.3f,\"e2e_s\":%.3f,", KS.name, g_threads, spec && m.has_mtp, T, ng, tload, tvis, T / stt[0], dec, stt[2], stt[3],
+           stt[0], tgen, tvis + tgen);
   if (bench) {
     int cnt[3] = {0}; for (int i = 0; i < m.n_layers; i++) cnt[m.L[i].type]++;
     double c = stt[2] > 0 ? stt[2] : 1;
