@@ -1,2 +1,4 @@
 models/
 .venv/
+ss/*.f32
+ss/*.json
