@@ -2,6 +2,7 @@
 // Mirrors transformers' RadioModel and NemotronH_Omni VisionProjector (ps_version v2). See ARCH.md.
 #include "engine.h"
 #include <math.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -11,6 +12,25 @@
 #include <sys/time.h>
 int metal_wrap_once(model *m);
 static double vnow(void) { struct timeval t; gettimeofday(&t, NULL); return t.tv_sec + t.tv_usec * 1e-6; }
+
+// One ViT block (pre-LN attention + MLP, residual in x[T,C]) encoded on the GPU's serial vision encoder. Entry point
+// for offloading or splitting single blocks (e.g. ANE): v = that block's fp32 params (n1w n1b qkv_b proj_b n2w n2b fc1_b fc2_b).
+typedef struct { float *xn, *qkv, *Qb, *Kb, *Vb, *S, *Oh, *att, *hb, *tmp; uint16_t *Ph, *hbh; } vis_bufs;
+static void vis_block_gpu(model *m, int L, int T, const float *v, float *x, const vis_bufs *b, int hm, int ha) {
+  int C = m->v_hidden, NH = m->v_heads, MLP = m->v_mlp;
+  const float *n1w = v, *n1b = v + C, *qb = v + 2 * C, *pb = v + 5 * C, *n2w = v + 6 * C, *n2b = v + 7 * C, *b1 = v + 8 * C, *b2 = v + 8 * C + MLP;
+  nm5_vis_norm(x, n1w, n1b, b->xn, hm & 1, T, C, 0, m->v_eps);
+  nm5_vis_gemm(b->xn, hm & 1, T, C, m->v_qkv_w[L]->data, 3 * C, b->qkv);
+  nm5_vis_set_layer(L);
+  if (!getenv("NM5_VIS_SKIPATT")) nm5_vis_attn(b->qkv, qb, T, C, NH, ha, ha, b->Qb, b->Kb, b->Vb, b->S, b->Ph, b->Oh, b->att);
+  nm5_vis_gemm(b->att, 0, T, C, m->v_proj_w[L]->data, C, b->tmp);
+  nm5_vis_bias_act(b->tmp, pb, x, NULL, T, C, 0);
+  nm5_vis_norm(x, n2w, n2b, b->xn, (hm >> 1) & 1, T, C, 0, m->v_eps);
+  nm5_vis_gemm(b->xn, (hm >> 1) & 1, T, C, m->v_fc1_w[L]->data, MLP, b->hb);
+  nm5_vis_bias_act(b->hb, b1, NULL, hm & 4 ? b->hbh : NULL, T, MLP, 1);
+  nm5_vis_gemm(hm & 4 ? (void *)b->hbh : (void *)b->hb, (hm >> 2) & 1, T, MLP, m->v_fc2_w[L]->data, C, b->tmp);
+  nm5_vis_bias_act(b->tmp, b2, x, NULL, T, C, 0);
+}
 
 // GPU tower (metal/vis.metal): x0 [T,C] holds cls/register rows and the position embedding of the patch rows.
 // NM5_VIS_PREC=h: half GEMM inputs (qkv/fc1/fc2) and half attention; default f32 activations (parity ~1e-6).
@@ -54,18 +74,8 @@ static int vision_metal(model *m, const float *patches, const float *x0, int row
   nm5_vis_gemm(pat, 0, npt, PD, m->v_embed->data, C, tmp);
   nm5_vis_bias_act(tmp, zero, x + (size_t)pre * C, NULL, npt, C, 0);
   for (int L = 0; L < NL; L++) {
-    float *v = vec + (size_t)L * per, *n1w = v, *n1b = v + C, *qb = v + 2 * C, *pb = v + 5 * C, *n2w = v + 6 * C, *n2b = v + 7 * C,
-          *b1 = v + 8 * C, *b2 = v + 8 * C + MLP;
-    nm5_vis_norm(x, n1w, n1b, xn, hm & 1, T, C, 0, m->v_eps);
-    nm5_vis_gemm(xn, hm & 1, T, C, m->v_qkv_w[L]->data, 3 * C, qkv);
-    if (!getenv("NM5_VIS_SKIPATT")) nm5_vis_attn(qkv, qb, T, C, NH, ha, ha, Qb, Kb, Vb, S, Ph, Oh, att);
-    nm5_vis_gemm(att, 0, T, C, m->v_proj_w[L]->data, C, tmp);
-    nm5_vis_bias_act(tmp, pb, x, NULL, T, C, 0);
-    nm5_vis_norm(x, n2w, n2b, xn, (hm >> 1) & 1, T, C, 0, m->v_eps);
-    nm5_vis_gemm(xn, (hm >> 1) & 1, T, C, m->v_fc1_w[L]->data, MLP, hb);
-    nm5_vis_bias_act(hb, b1, NULL, hm & 4 ? hbh : NULL, T, MLP, 1);
-    nm5_vis_gemm(hm & 4 ? (void *)hbh : (void *)hb, (hm >> 2) & 1, T, MLP, m->v_fc2_w[L]->data, C, tmp);
-    nm5_vis_bias_act(tmp, b2, x, NULL, T, C, 0);
+    float *v = vec + (size_t)L * per;
+    vis_block_gpu(m, L, T, v, x, &(vis_bufs){xn, qkv, Qb, Kb, Vb, S, Oh, att, hb, tmp, Ph, hbh}, hm, ha);
     if (L % 8 == 7) nm5_vis_flush();
   }
   float *f = x + (size_t)pre * C;
@@ -147,7 +157,9 @@ int vision_encode(model *m, const float *pix, int Hp, int Wp, float *out) {
   float *cls = f32_copy(m->v_cls); memcpy(x, cls, (size_t)pre * C * 4);
   free(pos); free(p1); free(p2); free(cls);
 #ifdef HAVE_METAL
-  if (use_gpu) { int r = vision_metal(m, patches, x, rows, cols, out); free(patches); free(x); return r; }
+  if (use_gpu) { int r = vision_metal(m, patches, x, rows, cols, out); free(patches); free(x);
+    if (getenv("NM5_VIS_SLEEP")) usleep((useconds_t)(atof(getenv("NM5_VIS_SLEEP")) * 1e6));   // diagnostic: idle gap before prefill
+    return r; }
 #endif
   free(patches);
 

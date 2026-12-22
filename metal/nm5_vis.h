@@ -16,6 +16,7 @@ void nm5_vis_bias_act(float *y, const float *b, float *x, uint16_t *yh, int M, i
 void nm5_vis_norm(const float *x, const float *w, const float *b, void *y, int oh, int rows, int n, int rms, float eps);
 void nm5_vis_attn(const float *qkv, const float *bias, int T, int C, int NH, int qh, int ph,
                   void *Qb, void *Kb, void *Vb, float *S, uint16_t *Ph, float *Oh, float *att);
+void nm5_vis_set_layer(int L);   // layer index for per-layer attention precision (NM5_VIS_ATTMASK)
 void nm5_vis_shuffle(const float *f, float *ps, int rows, int cols, int C);
 #ifdef __cplusplus
 }

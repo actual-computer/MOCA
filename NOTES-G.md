@@ -281,3 +281,39 @@ KL 0.00054, pass. With the phase-6 working-tree prefill on, p04 KL 0.051 -> aggr
 
 Remaining gap to roofline: routed MoE at T>1 (union path ~1.6x of bytes-bound for T=3, real overlap ~35%) and the
 mamba in_proj (5.2 ms at T=1 for 3.0 GB = 581 GB/s, already at bandwidth).
+
+## Phase 6 (G, vision attention + screenshot prefill)
+Scope narrowed mid-phase: draft head and decode re-measure belong to the decode agent. All numbers: `bench/gpulock.sh`, best of 3,
+`engine/test/results/p6/final.txt` (gpuwho.log alongside). Background GPU load during this phase: VTEncoderXPCService (pid 89307,
+screen-stream encoder, 50-128% at times, likely Mac Remote pid 40248), WindowServer ~22%, VTDecoderXPCService (video playback),
+and the ANE agent's `ane/vit.py build` (73% for ~1 min, ran without the lock). None were stopped. `engine/test/gpuwho.py` attributes
+GPU time per process (IORegistry accumulatedGPUTime deltas).
+
+| metric | phase 5 | phase 6 (default) | command |
+|---|---|---|---|
+| vision 1280x800 (1000 rows) | 631 ms | 629 ms, rel L2 8.3e-6 vs C tower | `engine/test/p6_vis.sh X=1` |
+| vision 1440x2304 (3240 rows, 12960 patches) | 3.96-4.09 s | 3.92 s (unchanged kernel) | same |
+| prefill random 3353 tok | 930 (same session, WL=0) | **1090 tok/s** | `NM5_DBG=1 engine/test/p6_prefill.sh X=1 NM5_MOE_WL=0` |
+| prefill screenshot desktop_187 / mobile_472 (3353 tok) | 862 / 810 | **947 / 933 tok/s** | same |
+| gate (CONTRACT v1.1) | 98.72% / 0.00054 | **98.72% / KL 0.000545, pass** | `engine/test/eval_real.sh metal6` |
+
+Findings:
+- Vision: RADIO has no windowed attention (no window field in config or modeling_radio.py); 12960 patches attend globally.
+  Attention = 2.76e13 FLOP, rest 1.6e13 at T=12970. Measured: attention ~2.7 s, rest ~1.2-1.35 s (`NM5_VIS_SKIPATT=1`).
+  Half precision is the only way to ~2x, and it fails parity: any one of Q, K or V/P in half gives rel L2 1.1-1.5e-4 at 1k
+  (all-half 1.9-2.3e-4; per-layer each layer alone adds 2-5e-5); K/V mean-centering does not help. fp32 matmul2d is already
+  ~10-12 TFLOPS, so <1 s at 3.3k tokens is not reachable at the 1e-4 parity bound; floor ~2.9 s at ~15 TFLOPS fp32.
+  Kept as opt-in: `NM5_VIS_SG=<q><k><v>_<FQ>_<FK>_<NSG>` per-simdgroup flash kernel (hhh_16_64_4: 2.93 s at 3.3k, 1.9e-4),
+  `NM5_VIS_ATT=h|q|p` (threadgroup half variants), `NM5_VIS_CENTER`, `NM5_VIS_ATTMASK` (per-layer), `NM5_VIS_GEMM` tile sweep
+  (128x64x4 default stays best). `vis_block_gpu()` in vision.c is the per-block entry point for ANE offload.
+- Prefill on screenshots: no inherent image penalty. Per-layer GPU sums (`NM5_PPROF=1`) are equal for image and random prompts;
+  phase 5's 580-840 tok/s came from background GPU load (above). Image rows are *less* skewed than random tokens (max rows per
+  expert 660 vs 1366 per 2048-row chunk). Fix that shipped: load-balanced grouped MoE (`moe_worklist` + indirect dispatch,
+  one threadgroup per (n-tile, expert, 64-row block); `NM5_MOE_WL=0` = phase 5): bit-identical logits (KL 0.00000), ~+10-17%.
+  Still short of 1000 tok/s on screenshots (947); remaining time is Mamba GEMMs ~1.0 s + MoE ~1.8 s per 3353 tokens.
+- Prefill tensor-op causal attention (`pf_attn`, 295 -> 85-180 ms per 3353 tokens) is OFF by default: it fails the gate on p04
+  (KL 0.051 with half Q; 0.0029 mean / 0.108 max even with fp32 Q.K and fp32 P), and the KL varies with tile size, so there is
+  likely a masking/tail bug, not only precision. Opt in with `NM5_PF_ATTN=1` or a variant (kfp_16_64_4, p_32_64_2, ...).
+- ScreenSpot-v2 e2e not re-run: default vision is unchanged and the shipped prefill change is bit-exact, so 90.69% holds by
+  construction; not re-measured.
+Tools: p6_vis.sh, p6_prefill.sh, p6_cmp.sh (logit KL vs reference env), p6_gate1.sh (gate on a prompt subset), p6_mkprompt.py.

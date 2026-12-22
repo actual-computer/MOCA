@@ -181,6 +181,7 @@ static void blk(model *m, layer *l, mlayer *g, float *x, int T, int pos, int ck)
     gemv(l->k, nkv * hd, H, T, G.xh, XW, G.kk, nkv * hd, 0);
     gemv(l->v, nkv * hd, H, T, G.xh, XW, G.vv, nkv * hd, 0);
     nm5_mtl_kv_append_rows(G.kk, G.vv, g->Kc, g->Vc, nkv, pos, T, G.ctx);
+    if (!(T > TMAX && !getenv("NM5_PF_OLD") && nm5_mtl_attn_prefill(G.qv, g->Kc, g->Vc, G.ah, nq, nkv, pos, T, G.ctx)))   // phase 6: one tensor-op dispatch
     for (int r0 = 0; r0 < T; r0 += TMAX)   // part scratch holds TMAX rows
       nm5_mtl_attn_rows(G.qv + (size_t)r0 * nq * hd, g->Kc, g->Vc, G.ah + (size_t)r0 * nq * hd, nq, nkv, pos + r0 + 1,
                         T - r0 < TMAX ? T - r0 : TMAX, G.ctx, G.part);
@@ -213,6 +214,16 @@ static void blk(model *m, layer *l, mlayer *g, float *x, int T, int pos, int ck)
     }
   }
 }
+
+// NM5_PPROF=1: prefill profile, one command buffer per layer; GPU ms summed per layer type, printed at exit.
+static double pprof_ms[4], pp_rows, pp_tiles, pp_max, pp_nz, pp_n; static int pprof_n[4], pprof_on = -1;
+static void pprof_print(void) { const char *nm[4] = {"mamba", "moe", "attn", "?"};
+  for (int i = 0; i < 3; i++) fprintf(stderr, "pprof %-5s %4d layers %9.1f ms\n", nm[i], pprof_n[i], pprof_ms[i]);
+  if (pp_n) fprintf(stderr, "pprof experts: mean active %.1f, mean max rows %.1f, 64-row tile fill %.3f\n", pp_nz / pp_n, pp_max / pp_n, pp_rows / pp_tiles); }
+static void pprof_experts(int E, int T) {
+  const uint32_t *c = nm5_mtl_moe_counts(); if (!c || T <= 8) return;
+  for (int e = 0; e < E; e++) { pp_rows += c[e]; pp_tiles += (c[e] + 63) / 64 * 64; if (c[e]) pp_nz++; }
+  uint32_t mx = 0; for (int e = 0; e < E; e++) if (c[e] > mx) mx = c[e]; pp_max += mx; pp_n++; }
 
 // ---- MTP draft head shortlist: NVFP4 (t16x64) copy of the fp8 lm_head, built once at first spec use ----
 #include <dispatch/dispatch.h>
@@ -269,7 +280,11 @@ static void draft_q_build(model *m) {
 }
 
 static void layers(model *m, float *x, int T, int pos, int ck) {
-  for (int i = 0; i < m->n_layers; i++) blk(m, &m->L[i], &G.L[i], x, T, pos, ck);
+  if (pprof_on < 0) { pprof_on = getenv("NM5_PPROF") != NULL; if (pprof_on) atexit(pprof_print); }
+  for (int i = 0; i < m->n_layers; i++) {
+    blk(m, &m->L[i], &G.L[i], x, T, pos, ck);
+    if (pprof_on && T > 1) { nm5_mtl_end(); int ty = m->L[i].type; if (ty > 2) ty = 3; pprof_ms[ty] += nm5_mtl_last_gpu_ms(); pprof_n[ty]++; if (ty == L_MOE) pprof_experts(m->n_experts, T); nm5_mtl_begin(); }
+  }
 }
 static void head(model *m, const float *x, const float *nw, int rows, float *logits) {
   nm5_mtl_rmsnorm_rows(x, m->H, nw, G.xh, G.XW, m->H, rows, m->eps, 0);

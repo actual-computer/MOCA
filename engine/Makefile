@@ -9,7 +9,8 @@ SRC = json.c ops.c model.c vision.c gen.c kernels_asm.c metal_fwd.c
 OBJ = $(patsubst %.c,build/%.o,$(SRC))
 ifeq ($(METAL),1)
 EXTRA += -DHAVE_METAL
-LIBS = ../metal/build/libnm5metal.a -framework Metal -framework Foundation
+MLIB = ../metal/build/libnm5metal.a
+LIBS = $(MLIB) -framework Metal -framework Foundation
 endif
 
 all: m5 build/test_tiny build/visbench
@@ -19,12 +20,12 @@ build/k/%.o: ../kernels/%.S | build
 	$(CC) $(ASFLAGS) -c $< -o $@
 build/k/%.o: ../kernels/%.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
-m5: build/main.o $(OBJ) $(KOBJ)
-	$(CC) $(CFLAGS) $^ -o $@ -lm $(LIBS)
+m5: build/main.o $(OBJ) $(KOBJ) $(MLIB)
+	$(CC) $(CFLAGS) $(filter-out %.a,$^) -o $@ -lm $(LIBS)
 build/test_tiny: test/test_tiny.c $(OBJ) $(KOBJ)
 	$(CC) $(CFLAGS) $^ -o $@ -lm $(LIBS)
-build/visbench: test/visbench.c $(OBJ) $(KOBJ)
-	$(CC) $(CFLAGS) $^ -o $@ -lm $(LIBS)
+build/visbench: test/visbench.c $(OBJ) $(KOBJ) $(MLIB)
+	$(CC) $(CFLAGS) $(filter-out %.a,$^) -o $@ -lm $(LIBS)
 test/tiny/model.bin:
 	uv run --python 3.13 --with torch --with "transformers>=5" --with numpy test/tiny_golden.py test/tiny
 test: build/test_tiny test/tiny/model.bin

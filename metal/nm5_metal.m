@@ -509,7 +509,7 @@ int nm5_mtl_ready(void) { return dev != nil; }
 // tensor-op GEMMs; the routed MoE of a prefill chunk runs grouped by expert (each expert read once per chunk).
 // =============================================================================================
 #include "build/tops_src.h"
-static id<MTLComputePipelineState> T_fp8, T_bf, T_bfx, T_nv, T_router, T_bucket, T_gather, T_grouped, T_combine;
+static id<MTLComputePipelineState> T_fp8, T_bf, T_bfx, T_nv, T_router, T_bucket, T_gather, T_grouped, T_combine, T_qprep, T_pfattn, T_kprep, T_wlist, T_gw; static int GWBM = 64, PFQ = 16, PFS = 4, PFF = 0, PFK = 0;
 static int tops_state, gemm_min = 32;
 static int tops(void) {
   if (tops_state) return tops_state > 0;
@@ -522,6 +522,11 @@ static int tops(void) {
   T_fp8 = pso(lib, "tgemm_fp8"); T_bf = pso(lib, "tgemm_bf16"); T_bfx = pso(lib, "tgemm_bf16x"); T_nv = pso(lib, "tgemm_nv");
   T_router = pso(lib, "router_rows"); T_bucket = pso(lib, "moe_bucket"); T_gather = pso(lib, "moe_gather");
   T_grouped = pso(lib, "moe_grouped"); T_combine = pso(lib, "moe_combine");
+  { const char *v = getenv("NM5_MOE_WL"); if (!v || strcmp(v, "0")) { GWBM = v ? atoi(v) : 64; T_wlist = pso(lib, "moe_worklist");
+      T_gw = pso(lib, GWBM == 32 ? "moe_grouped_w32" : "moe_grouped_w64"); } }
+  { const char *v = getenv("NM5_PF_ATTN"); if (v && strcmp(v, "0")) { /* opt-in: fails the gate on p04 (KL 0.05), NOTES-G phase 6 */ char b[64]; snprintf(b, 64, "pf_attn%s", strcmp(v, "1") ? v : "kfp_16_64_4");   // prefix: f = fp32 Q, p = fp32 P (else half); measured lowest KL vs per-row attention
+      int k2 = 0; PFK = b[7] == 'k'; PFF = b[7] == 'f' || PFK; sscanf(strchr(b + 7, '_') + 1, "%d_%d_%d", &PFQ, &k2, &PFS);
+      if (PFK) T_kprep = pso(lib, "pf_kprep"); T_qprep = pso(lib, "pf_qprep"); T_pfattn = pso(lib, b); } }
   if (getenv("NM5_GEMM_MIN")) gemm_min = atoi(getenv("NM5_GEMM_MIN"));
   if (T_fp8 && T_bf && T_bfx && T_nv && T_router && T_bucket && T_gather && T_grouped && T_combine) tops_state = 1;
   return tops_state > 0;
@@ -544,6 +549,35 @@ int nm5_mtl_gemm_rows(int fmt, const void *W, int N, int K, float scale, int M, 
   tgemm(fmt, W, N, K, scale, M, A, ldx, y, ldy, flags); return 1;
 }
 
+// Phase 6 prefill attention: rows queries (row r sees keys [0, base + r]) over the fp16 KV cache, one dispatch
+// (tops.metal pf_attn) instead of per-row decode attention. Returns 0 when unavailable (caller falls back).
+int nm5_mtl_attn_prefill(const float *qv, const uint16_t *Kc, const uint16_t *Vc, uint16_t *out, int nq, int nkv, int base, int rows, int ctx) {
+  static uint16_t *Qh; static size_t cap;
+  if (!tops() || !T_pfattn || !T_qprep) return 0;
+  size_t n = (size_t)rows * nq * 128;
+  if (n > cap) { cap = n; Qh = nm5_mtl_alloc(n * 4); }
+  int p[4] = {rows, nq, PFF, 0};
+  rd(qv, n * 4); wr(Qh, n * (PFF ? 4 : 2)); op();
+  [enc setComputePipelineState:T_qprep]; setb(qv, 0); setb(Qh, 1); [enc setBytes:p length:16 atIndex:2];
+  p[2] = nkv; p[3] = ctx;
+  [enc dispatchThreads:MTLSizeMake(n, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+  static float *Kf; static size_t kcap; const void *Kuse = Kc;
+  if (PFK) {   // exact fp32 widening of the visible K rows (QK^T then runs fp32 x fp32)
+    if (!T_kprep) return 0;
+    size_t kn = (size_t)nkv * ctx * 128; if (kn > kcap) { kcap = kn; Kf = nm5_mtl_alloc(kn * 4); }
+    int kp[4] = {base + rows, nkv, ctx, 0};
+    rd(Kc, (size_t)nkv * ctx * 256); wr(Kf, kn * 4); op();
+    [enc setComputePipelineState:T_kprep]; setb(Kc, 0); setb(Kf, 1); [enc setBytes:kp length:16 atIndex:2];
+    [enc dispatchThreads:MTLSizeMake((size_t)nkv * (base + rows) * 128, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+    Kuse = Kf;
+  }
+  rd(Qh, n * (PFF ? 4 : 2)); rd(Kuse, (size_t)nkv * ctx * (PFK ? 512 : 256)); rd(Vc, (size_t)nkv * ctx * 256); wr(out, n * 2); op();
+  [enc setComputePipelineState:T_pfattn]; setb(Qh, 0); setb(Kuse, 1); setb(Vc, 2); setb(out, 3);
+  [enc setBytes:p length:16 atIndex:4]; [enc setBytes:&base length:4 atIndex:5];
+  [enc dispatchThreadgroups:MTLSizeMake(1, (rows + PFQ * PFS - 1) / (PFQ * PFS), nq) threadsPerThreadgroup:MTLSizeMake(32 * PFS, 1, 1)];
+  return 1;
+}
+
 void nm5_mtl_router_rows(const float *logit, const float *bias, uint32_t *idx, float *wt, int E, int k, float scale, int norm, int T) {
   rd(logit, (size_t)T * E * 4); rd(bias, E * 4); wr(idx, (size_t)T * 256); wr(wt, (size_t)T * 256); op();
   [enc setComputePipelineState:T_router]; setb(logit, 0); setb(bias, 1); setb(idx, 2); setb(wt, 3);
@@ -552,12 +586,15 @@ void nm5_mtl_router_rows(const float *logit, const float *bias, uint32_t *idx, f
 }
 
 // Grouped routed MoE over T rows (prefill). x half [T][L] latent; y f32 [T][L] = sum_j wt * gs_dn * Wdn relu2(gs_up * Wup x).
+static uint32_t *g_moe_cnt;
+const uint32_t *nm5_mtl_moe_counts(void) { return g_moe_cnt; }   // per-expert row counts of the last grouped MoE (valid after end())
 void nm5_mtl_moe_grouped(const void *wbase, size_t wspan, const uint64_t *tab, const float *gs, int E,
                          const uint32_t *idx, const float *wt, int k, int I, int L, int T, const uint16_t *xh, float *y) {
-  static uint32_t *cnt, *off, *perm, *inv; static uint16_t *Xp, *Hh; static float *Yd; static size_t cap;
+  static uint32_t *cnt, *off, *perm, *inv, *work, *ind; static uint16_t *Xp, *Hh; static float *Yd; static size_t cap;
   size_t n = (size_t)T * k;
   if (n > cap) {   // scratch grows to the largest chunk seen (never freed)
-    cap = n; cnt = nm5_mtl_alloc(4096 * 4); off = nm5_mtl_alloc(4096 * 4); perm = nm5_mtl_alloc(n * 4); inv = nm5_mtl_alloc(n * 4);
+    cap = n; cnt = nm5_mtl_alloc(4096 * 4); g_moe_cnt = cnt;
+    work = nm5_mtl_alloc((4096 + n / 32 + 64) * 8); ind = nm5_mtl_alloc(64); off = nm5_mtl_alloc(4096 * 4); perm = nm5_mtl_alloc(n * 4); inv = nm5_mtl_alloc(n * 4);
     Xp = nm5_mtl_alloc(n * L * 2); Hh = nm5_mtl_alloc(n * I * 2); Yd = nm5_mtl_alloc(n * L * 4);
   }
   uint32_t p[4] = {(uint32_t)T, (uint32_t)k, (uint32_t)E, 0};
@@ -569,19 +606,31 @@ void nm5_mtl_moe_grouped(const void *wbase, size_t wspan, const uint64_t *tab, c
   rd(xh, (size_t)T * L * 2); rd(perm, n * 4); wr(Xp, n * L * 2); op();
   [enc setComputePipelineState:T_gather]; setb(xh, 0); setb(perm, 1); setb(Xp, 2); [enc setBytes:g length:16 atIndex:3];
   [enc dispatchThreads:MTLSizeMake(n * L, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+  int wl = T_wlist && T_gw && E <= 4096;
+  if (wl) {   // phase 6: (expert, row-block) work list + indirect dispatch (balanced over hot experts)
+    uint32_t wp[4] = {(uint32_t)E, (uint32_t)GWBM, (uint32_t)((I + 63) / 64), (uint32_t)((L + 63) / 64)};
+    rd(cnt, E * 4); wr(work, (E + n / GWBM + 1) * 8); wr(ind, 24); op();
+    [enc setComputePipelineState:T_wlist]; setb(cnt, 0); setb(work, 1); setb(ind, 2); [enc setBytes:wp length:16 atIndex:3];
+    [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+  }
   for (int w = 0; w < 2; w++) {   // up (N=I, K=L, relu2 half) then down (N=L, K=I, f32)
     int N = w ? L : I, K = w ? I : L;
     const void *A = w ? (void *)Hh : (void *)Xp; void *Y = w ? (void *)Yd : (void *)Hh;
-    rd(A, n * K * 2); rd(tab, E * 16); rd(gs, E * 8); rd(cnt, E * 4); rd(off, E * 4); wr(Y, n * N * (w ? 4 : 2)); op();
-    [enc setComputePipelineState:T_grouped]; setb(A, 0); setw(wbase, wspan, 1); setb(tab, 2); setb(gs, 3); setb(cnt, 4); setb(off, 5); setb(Y, 6);
+    rd(A, n * K * 2); rd(tab, E * 16); rd(gs, E * 8); rd(cnt, E * 4); rd(off, E * 4); wr(Y, n * N * (w ? 4 : 2));
+    if (wl) { rd(work, (E + n / GWBM + 1) * 8); rd(ind, 24); }
+    op();
+    [enc setComputePipelineState:wl ? T_gw : T_grouped]; setb(A, 0); setw(wbase, wspan, 1); setb(tab, 2); setb(gs, 3); setb(cnt, 4); setb(off, 5); setb(Y, 6);
     int q[4] = {N, K, w, w ? 0 : NM5_RELU2 | NM5_HALF_OUT}; [enc setBytes:q length:16 atIndex:7];
-    [enc dispatchThreadgroups:MTLSizeMake((N + 63) / 64, E, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+    if (wl) { setb(work, 8); NSUInteger io; id<MTLBuffer> ib = res(ind, &io);
+      [enc dispatchThreadgroupsWithIndirectBuffer:ib indirectBufferOffset:io + w * 12 threadsPerThreadgroup:MTLSizeMake(128, 1, 1)]; }
+    else [enc dispatchThreadgroups:MTLSizeMake((N + 63) / 64, E, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
   }
   uint32_t c[4] = {(uint32_t)T, (uint32_t)k, (uint32_t)L, 0};
   rd(Yd, n * L * 4); rd(inv, n * 4); rd(wt, (size_t)T * 256); wr(y, (size_t)T * L * 4); op();
   [enc setComputePipelineState:T_combine]; setb(Yd, 0); setb(inv, 1); setb(wt, 2); setb(y, 3); [enc setBytes:c length:16 atIndex:4];
   [enc dispatchThreads:MTLSizeMake((size_t)T * L, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
+
 // ---- decode (G): MTP draft head via shortlist (see draft_shortlist in nm5.metal) ----
 void nm5_mtl_draft_head(const void *Wq, float qscale, const void *W8, float scale8, int V, int K, int rows,
                         const uint16_t *xh, int ldx, float *approx, uint32_t *out) {
