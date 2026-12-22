@@ -89,8 +89,11 @@ def engine_vision(pix):
 
 def run(args):
     items = json.load(open(CUA / f"out/subset_{args.set}.json"))
-    if args.only_cached_engine:   # items whose engine-native vision rows already exist
-        pass
+    if args.pick_per_stratum:     # first N per stratum (same deterministic order as the subset)
+        seen = collections.Counter(); keep = []
+        for it in items:
+            if seen[it["stratum"]] < args.pick_per_stratum: keep.append(it); seen[it["stratum"]] += 1
+        items = keep
     if args.limit: items = items[: args.limit]
     out = CUA / f"out/ground_{args.set}_{args.lm}_{args.vision}.jsonl"
     done = {json.loads(l)["id"] for l in open(out)} if out.exists() else set()
@@ -121,6 +124,51 @@ def run(args):
         print(f"[{i+1}/{len(items)}] {it['id']} hit={rec['hit_norm1000']} pt={pt} ans={ans[:60]!r} lm={bench['wall_s']:.1f}s", flush=True)
 
 
+def pick(items, k):
+    seen = collections.Counter(); keep = []
+    for it in items:
+        if seen[it["stratum"]] < k: keep.append(it); seen[it["stratum"]] += 1
+    return keep
+
+
+def mlx_jobs(args):
+    """Jobs for mlx_ref.py: same prompt ids and the same cached reference vision rows the engine run used."""
+    items = pick(json.load(open(CUA / f"out/subset_{args.set}.json")), args.pick_per_stratum)
+    jobs = []
+    for it in items:
+        pix, ntok = preprocess(Image.open(it["img"]))
+        key = hashlib.sha1(pix.tobytes()).hexdigest()[:16] + f"_{pix.shape[1]}x{pix.shape[2]}_mps"
+        emb = CUA / "out/emb_cache" / f"{key}.f32"
+        assert emb.exists(), f"no cached ref vision rows for {it['id']} (run the engine pass first)"
+        text = chat_prompt([{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": PROMPT.format(instr=it["instr"])}]}])
+        jobs.append(dict(id=it["id"], ids=encode_with_image(text, ntok), emb=str(emb), n_new=args.max_new))
+    p = CUA / f"out/mlx_jobs_{args.set}.json"; json.dump(jobs, open(p, "w")); print(p, len(jobs))
+
+
+def mlx_score(args):
+    """Score mlx_ref.py outputs and compare item-by-item with the engine run (same vision rows)."""
+    items = {it["id"]: it for it in json.load(open(CUA / f"out/subset_{args.set}.json"))}
+    eng = {json.loads(l)["id"]: json.loads(l) for l in open(CUA / f"out/ground_{args.set}_engine_ref.jsonl")}
+    rows = []
+    for l in open(CUA / f"out/mlx_{args.set}.jsonl"):
+        r = json.loads(l); it = items[r["id"]]; e = eng.get(r["id"])
+        ans = decode(r["out_ids"]); pt = parse_point(ans)
+        sc = score_item(it, pt, e["W"], e["H"]) if e else None
+        rows.append(dict(id=r["id"], stratum=it["stratum"], mlx_answer=ans, mlx_point=pt, mlx_hit=sc["hit_norm1000"] if sc else None,
+                         engine_answer=e["answer"] if e else None, engine_point=e["point"] if e else None,
+                         engine_hit=e["hit_norm1000"] if e else None, mlx_wall_s=r["wall_s"]))
+    both = [x for x in rows if x["engine_hit"] is not None]
+    same_ans = sum(x["mlx_answer"].strip() == x["engine_answer"].strip() for x in both)
+    dist = [max(abs(a - b) for a, b in zip(x["mlx_point"], x["engine_point"])) for x in both if x["mlx_point"] and x["engine_point"]]
+    out = dict(set=args.set, n=len(both), mlx_acc=sum(x["mlx_hit"] for x in both) / max(len(both), 1),
+               engine_acc_same_items=sum(x["engine_hit"] for x in both) / max(len(both), 1),
+               identical_answer_text=same_ans, hit_agreement=sum(x["mlx_hit"] == x["engine_hit"] for x in both),
+               point_max_coord_diff_median=sorted(dist)[len(dist) // 2] if dist else None,
+               point_within_10_of_1000=sum(d <= 10 for d in dist), rows=rows)
+    json.dump(out, open(CUA / f"out/parity_{args.set}.json", "w"), indent=1)
+    print({k: v for k, v in out.items() if k != "rows"})
+
+
 def score(paths):
     for p in paths:
         rs = [json.loads(l) for l in open(p)]
@@ -135,14 +183,14 @@ def score(paths):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["subset", "run", "score"])
+    ap.add_argument("cmd", choices=["subset", "run", "score", "mlx-jobs", "mlx-score"])
     ap.add_argument("--set", default="pro", choices=["pro", "v2"])
     ap.add_argument("--per-stratum", type=int, default=17)
     ap.add_argument("--lm", default="engine", choices=["engine"])
     ap.add_argument("--vision", default="ref", choices=["ref", "engine"])
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--max-new", type=int, default=160)
-    ap.add_argument("--only-cached-engine", action="store_true")
+    ap.add_argument("--pick-per-stratum", type=int, default=0)
     ap.add_argument("paths", nargs="*")
     a = ap.parse_args()
     if a.cmd == "subset":
@@ -150,4 +198,6 @@ if __name__ == "__main__":
         json.dump(s, open(CUA / f"out/subset_{a.set}.json", "w"), indent=0)
         print(len(s), collections.Counter(x["stratum"] for x in s))
     elif a.cmd == "run": run(a)
+    elif a.cmd == "mlx-jobs": mlx_jobs(a)
+    elif a.cmd == "mlx-score": mlx_score(a)
     else: score(a.paths)

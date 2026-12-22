@@ -90,16 +90,29 @@ def decode(ids):
 
 @contextmanager
 def gpu_lock(tag="cua-eval"):
-    """Exclusive flock on /tmp/nm5-gpu.lock (blocks while another agent holds it)."""
-    fd = os.open(LOCK, os.O_CREAT | os.O_RDWR, 0o666)
+    """Shared GPU lock, same protocol as bench/gpulock.sh (phase-4): the lock is held while /tmp/nm5-gpu.lock
+    EXISTS (atomic O_EXCL create, '<pid> <date> <who>'), released by deleting it. Stale locks (dead pid) are removed.
+    After release we pause briefly so a polling waiter (5 s loop) can get in."""
     t0 = time.time()
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    os.ftruncate(fd, 0); os.write(fd, f"{tag} pid={os.getpid()} since={time.strftime('%H:%M:%S')}\n".encode())
+    while True:
+        try:
+            fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644); break
+        except FileExistsError:
+            try:
+                pid = int(open(LOCK).read().split()[0]); os.kill(pid, 0)
+            except ProcessLookupError:
+                try: os.unlink(LOCK)
+                except FileNotFoundError: pass
+            except (ValueError, IndexError, FileNotFoundError, PermissionError):
+                pass
+            time.sleep(1.0)
+    os.write(fd, f"{os.getpid()} {time.strftime('%c')} {tag}\n".encode()); os.close(fd)
     try:
         yield time.time() - t0
     finally:
-        os.ftruncate(fd, 0)
-        fcntl.flock(fd, fcntl.LOCK_UN); os.close(fd)
+        try: os.unlink(LOCK)
+        except FileNotFoundError: pass
+        time.sleep(6.0)
 
 
 def run_engine(ids, pix, n_new=64, eos=11, workdir=None, extra_env=None):
