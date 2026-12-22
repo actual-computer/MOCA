@@ -18,7 +18,7 @@ static rng pr[1024], pw[1024], orr[16], ow[16]; static int npr, npw, nor, now_;
 static double last_ms;
 static int NV_SG = 8, pad3 = 1;
 static id<MTLComputePipelineState> P_fp8m[17], P_bfm[17], P_nvm[17], P_rrows, P_grows, P_emb, P_amax, P_convr, P_ssmr, P_kvr;
-static int argside; static id<MTLComputePipelineState> P_segf[17], P_segm[17], P_union, P_sump, P_touch; static float *moe_part; static int MOE_P = 4; static id<MTLComputePipelineState> P_bfx[17]; static id<MTLComputePipelineState> P_dsl, P_dpick;
+static int argside; static id<MTLComputePipelineState> P_segf[17], P_segm[17], P_union, P_sump, P_touch; static float *moe_part; static int MOE_P = 4;   /* 16-32 is ~8% faster for T=3 routed but reorders the fp32 sum: spec diverges from greedy within 10-30 tokens */ static id<MTLComputePipelineState> P_bfx[17]; static id<MTLComputePipelineState> P_dsl, P_dpick;
 static id<MTLComputePipelineState> P_nv, P_fp8, P_bf, P_rms, P_grms, P_conv, P_ssm, P_route, P_kv, P_attn, P_cvt, P_add, P_moeseg, P_amerge;
 // per-command-buffer argument scratch for MoE segment tables (ring)
 static uint8_t *argmem; static id<MTLBuffer> argbuf; static size_t argoff;
@@ -599,3 +599,4 @@ void nm5_mtl_draft_head(const void *Wq, float qscale, const void *W8, float scal
   uint32_t n = nb * 4; [enc setBytes:&n length:4 atIndex:2];
   [enc dispatchThreadgroups:MTLSizeMake(rows, 1, 1) threadsPerThreadgroup:MTLSizeMake(1024, 1, 1)];
 }
+

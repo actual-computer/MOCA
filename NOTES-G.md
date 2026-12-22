@@ -242,3 +242,42 @@ Not done / next levers (measured where stated):
 - Prefill falls from 1040 tok/s (random 3k text) to 580-840 tok/s inside the ScreenSpot runs (image rows route to
   more distinct experts; attention over longer contexts). Expert GEMM uses BM=64 rows; small experts waste the tile.
 - Draft lm_head: still the full 0.54 GB bf16 head each step.
+
+## Phase 7 (G): decode toward roofline (draft-head shortlist, router, adaptive depth)
+
+Commits: d73413e (code), this one (notes; MOE_P comment). Bench: scratch `table.sh` = best-of-3, p01/03/05/07, 128 tok,
+`--eos -1`, idle GPU (gpuwho 0%), under bench/gpulock.sh; base = binaries built from 1761506.
+
+GPU busy 34-40% in earlier runs: WindowServer (~22%) + VTDecoderXPCService/VTEncoderXPCService (pid 41651 / 89307,
+13% .. 91% at times; screen recording/encode, not ours) plus other agents' ane/vit.py and p6_prefill runs.
+Not killed; table below was taken after `gpuwho` read 0%.
+
+| prompt | greedy base -> cur tok/s (GPU ms/step) | spec k=3 base -> cur tok/s (GPU ms/step, accepted) |
+|---|---|---|
+| p01 | 49.84 -> 49.81 (20.05 -> 20.07) | 73.01 -> 73.70 (35.93 -> 36.24, 82) |
+| p03 | 49.47 -> 48.23 (20.19 -> 20.71) | 67.98 -> 64.61 (34.09 -> 35.78, 74) |
+| p05 | 46.11 -> 48.49 (21.67 -> 20.61) | 78.92 -> 81.90 (35.44 -> 34.12, 85) |
+| p07 | 44.48 -> 44.71 (22.46 -> 22.35) | 76.19 -> 72.66 (35.90 -> 36.69, 81) |
+
+Greedy best 49.8 = 86% of 58.1; spec best 81.9 = 92% of the 89.2 1-draft roofline. Net end-to-end: within run noise
+(+-1.5 ms/step between identical runs). Per-op wins (NM5_PROFILE, interleaved, idle):
+- MTP draft head T=1 1.46 -> 1.07 ms, T=2 1.55 -> 1.15 ms: shortlist from an NVFP4 copy of lm_head (0.30 GB vs 0.54),
+  top-4 per 1024-token block, exact fp8 rescore of candidates. NM5_DRAFT_CHECK=1: 0 of 732 drafts differ from full head.
+  NM5_DRAFT_Q=0 restores the full head.
+- router_topk rank selection: 1.10 -> 0.55-0.61 ms / 40 layers, identical tie order.
+- Adaptive draft depth (NM5_Q3W=16, NM5_Q3=0.45): second draft dropped for 64 steps when its acceptance < 45%.
+
+Tried, not shipped (numbers from scratch routed.sh / prof.sh):
+- union MOE_P 16-32: T=3 routed 13.3 -> 12.3 ms (share 8) but reorders the fp32 partial sum; spec then diverged from
+  greedy at tokens 9-36. Kept 4.
+- flat union down (NM5_UNION_FLAT=1): slower (14.9 vs 13.5 ms) and rounds differently.
+- router writing MoE segment tables (one dispatch fewer) and half-output down projection: layers T=1 +0.1-0.2 ms. Removed.
+- row-GEMV threadgroup size for small N (NM5_SMALLTG 32-128): no gain, default 256 kept as knob.
+
+Parity (scratch ids.sh, 128 tok): spec == greedy on p01/p03/p05/p07 (base: p07 diverged at 115).
+p01 greedy differs from base at token 36 only with the phase-6 agent's uncommitted NM5_PF_ATTN prefill path
+(NM5_PF_ATTN=0 gives base d4ec8785). Gate CONTRACT v1.1 (eval_real.sh, NM5_PF_ATTN=0 NM5_MOE_WL=0): top-1 98.72%,
+KL 0.00054, pass. With the phase-6 working-tree prefill on, p04 KL 0.051 -> aggregate KL 0.0067 FAIL: flagged to phase 6.
+
+Remaining gap to roofline: routed MoE at T>1 (union path ~1.6x of bytes-bound for T=3, real overlap ~35%) and the
+mamba in_proj (5.2 ms at T=1 for 3.0 GB = 581 GB/s, already at bandwidth).
