@@ -83,6 +83,9 @@ int nm5_mtl_gemm_rows(int fmt, const void *W, int N, int K, float scale, int M, 
 void nm5_mtl_router_rows(const float *logit, const float *bias, uint32_t *idx, float *wt, int E, int k, float scale, int norm, int T);
 void nm5_mtl_moe_grouped(const void *wbase, size_t wspan, const uint64_t *tab, const float *gs, int E,
                          const uint32_t *idx, const float *wt, int k, int I, int L, int T, const uint16_t *xh, float *y);
+// ---- decode (G): MTP draft argmax via an NVFP4 shortlist of the fp8 lm_head, exact fp8 rescore ----
+void nm5_mtl_draft_head(const void *Wq, float qscale, const void *W8, float scale8, int V, int K, int rows,
+                        const uint16_t *xh, int ldx, float *approx, uint32_t *out);
 #ifdef __cplusplus
 }
 #endif

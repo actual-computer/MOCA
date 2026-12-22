@@ -18,7 +18,7 @@ static rng pr[1024], pw[1024], orr[16], ow[16]; static int npr, npw, nor, now_;
 static double last_ms;
 static int NV_SG = 8, pad3 = 1;
 static id<MTLComputePipelineState> P_fp8m[17], P_bfm[17], P_nvm[17], P_rrows, P_grows, P_emb, P_amax, P_convr, P_ssmr, P_kvr;
-static int argside; static id<MTLComputePipelineState> P_segm[17], P_union, P_sump, P_touch; static float *moe_part; static int MOE_P = 4; static id<MTLComputePipelineState> P_bfx[17];
+static int argside; static id<MTLComputePipelineState> P_segf[17], P_segm[17], P_union, P_sump, P_touch; static float *moe_part; static int MOE_P = 4; static id<MTLComputePipelineState> P_bfx[17]; static id<MTLComputePipelineState> P_dsl, P_dpick;
 static id<MTLComputePipelineState> P_nv, P_fp8, P_bf, P_rms, P_grms, P_conv, P_ssm, P_route, P_kv, P_attn, P_cvt, P_add, P_moeseg, P_amerge;
 // per-command-buffer argument scratch for MoE segment tables (ring)
 static uint8_t *argmem; static id<MTLBuffer> argbuf; static size_t argoff;
@@ -50,8 +50,9 @@ int nm5_mtl_init(const char *path) {
     snprintf(b, 32, "fp8_gemv_m%d", m); P_fp8m[m] = pso(lib, b); snprintf(b, 32, "bf16_gemv_m%d", m); P_bfm[m] = pso(lib, b);
     snprintf(b, 32, "nvfp4_gemv_m%d", m); P_nvm[m] = pso(lib, b); }
   for (int m = 1; m <= 16; m *= 2) { char b[32]; snprintf(b, 32, "bf16_gemv_xf%d", m); P_bfx[m] = pso(lib, b); }
-  for (int m = 2; m <= 16; m *= 2) { char b[32]; snprintf(b, 32, "nvfp4_seg_m%d", m); P_segm[m] = pso(lib, b); }
+  for (int m = 2; m <= 16; m *= 2) { char b[32]; snprintf(b, 32, "nvfp4_seg_m%d", m); P_segm[m] = pso(lib, b); snprintf(b, 32, "nvfp4_segflat_m%d", m); P_segf[m] = pso(lib, b); }
   P_union = pso(lib, "moe_union"); P_sump = pso(lib, "sum_partials"); P_touch = pso(lib, "touch_pages");
+  P_dsl = pso(lib, "draft_shortlist"); P_dpick = pso(lib, "draft_pick");
   if (getenv("NM5_MOE_P")) MOE_P = atoi(getenv("NM5_MOE_P"));
   moe_part = nm5_mtl_alloc((size_t)16 * 16 * 4096 * 4);
   P_rrows = pso(lib, "rmsnorm_rows"); P_grows = pso(lib, "group_rmsnorm_rows"); P_emb = pso(lib, "embed_gather");
@@ -231,14 +232,20 @@ void nm5_mtl_moe_gpu(const void *wbase, size_t wspan, const uint64_t *tab, const
   nv_run(wb, so, go + 16 * k, L / 16, 1, hbuf, (size_t)k * I * 2, y, (size_t)L * 4, flags & NM5_ACCUM);
 }
 
+// fp8/bf16 row GEMVs: one simdgroup per 2 rows, so the threadgroup size only changes how many threadgroups a
+// small-N GEMV spreads over (more for the latent/router/shared projections). NM5_SMALLTG / NM5_SMALLN.
+static int row_tg(int N) {
+  static int tg = -1, sn; if (tg < 0) { tg = getenv("NM5_SMALLTG") ? atoi(getenv("NM5_SMALLTG")) : 256; sn = getenv("NM5_SMALLN") ? atoi(getenv("NM5_SMALLN")) : 4096; }
+  return N <= sn ? tg : 256;
+}
 static void rowgemv(id<MTLComputePipelineState> P, const void *W, int N, int K, float scale, const uint16_t *xh, void *y, int flags) {
   rd(xh, (size_t)K * 2); wr(y, (size_t)N * ((flags & NM5_HALF_OUT) ? 2 : 4)); if (flags & NM5_ACCUM) rd(y, (size_t)N * 4); op();
   [enc setComputePipelineState:P];
   setw(W, (size_t)N * K * (P == P_bf ? 2 : 1), 0); setb(xh, 1); setb(y, 2); setb(y, 3);
   uint32_t p[4] = {(uint32_t)N, (uint32_t)K, (uint32_t)flags, 0}; memcpy(&p[3], &scale, 4);
   [enc setBytes:p length:16 atIndex:4];
-  int rows_per_tg = 8 * 2;   // 8 simdgroups x 2 rows
-  [enc dispatchThreadgroups:MTLSizeMake((N + rows_per_tg - 1) / rows_per_tg, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+  int th = row_tg(N), rows_per_tg = th / 32 * 2;   // simdgroups x 2 rows (per-row arithmetic independent of th)
+  [enc dispatchThreadgroups:MTLSizeMake((N + rows_per_tg - 1) / rows_per_tg, 1, 1) threadsPerThreadgroup:MTLSizeMake(th, 1, 1)];
 }
 void nm5_mtl_fp8(const void *W, int N, int K, float scale, const uint16_t *xh, void *y, int flags) { rowgemv(P_fp8, W, N, K, scale, xh, y, flags); }
 void nm5_mtl_bf16(const void *W, int N, int K, float scale, const uint16_t *xh, void *y, int flags) { rowgemv(P_bf, W, N, K, scale, xh, y, flags); }
@@ -324,7 +331,7 @@ static void gemv_m(id<MTLComputePipelineState> P, int fmt, const void *W, int N,
   RowP p = {(uint32_t)N, (uint32_t)K, (uint32_t)flags, scale, (uint32_t)ldx, (uint32_t)ldy, 0, 0};
   [enc setBytes:&p length:sizeof p atIndex:4];
   if (fmt == 1) [enc dispatchThreadgroups:MTLSizeMake(N / 16, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-  else [enc dispatchThreadgroups:MTLSizeMake((N + 15) / 16, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+  else { int th = row_tg(N), rpt = th / 32 * 2; [enc dispatchThreadgroups:MTLSizeMake((N + rpt - 1) / rpt, 1, 1) threadsPerThreadgroup:MTLSizeMake(th, 1, 1)]; }
 }
 int nm5_mtl_gemm_rows(int fmt, const void *W, int N, int K, float scale, int M, const void *A, int ldx, void *y, int ldy, int flags);
 void nm5_mtl_gemv(int fmt, const void *W, int N, int K, float scale, int M, const uint16_t *xh, int ldx,
@@ -460,10 +467,14 @@ void nm5_mtl_moe_rows(const void *wbase, size_t wspan, const uint64_t *tab, cons
   id<MTLBuffer> hb = res(hbuf, &ho); [enc setBuffer:hb offset:ho atIndex:2]; [enc setBuffer:hb offset:ho atIndex:3];
   [enc setBuffer:argbuf offset:so atIndex:4]; [enc setBuffer:argbuf offset:go atIndex:5]; [enc setBuffer:argbuf offset:co atIndex:6];
   uint32_t sp[4] = {(uint32_t)T, (uint32_t)I, 0, 0}; [enc setBytes:sp length:16 atIndex:7];
-  [enc dispatchThreadgroups:MTLSizeMake(I / 16, N, 1) threadsPerThreadgroup:MTLSizeMake(32 * NV_SG, 1, 1)];
+  static int skipu = -1, skipd = -1; if (skipu < 0) { skipu = getenv("NM5_U_SKIPUP") != NULL; skipd = getenv("NM5_U_SKIPDOWN") != NULL; }
+  if (!skipu) [enc dispatchThreadgroups:MTLSizeMake(I / 16, N, 1) threadsPerThreadgroup:MTLSizeMake(32 * NV_SG, 1, 1)];
+  if (skipd) return;
   // down: groups N..N+P-1 each sum a range of the U segments into a partial output; then reduce
   size_t psz = (size_t)MOE_P * T * L * 4;
   rd(hbuf, hsz); wr(moe_part, psz); op();
+  static int flat = -1; if (flat < 0) flat = getenv("NM5_UNION_FLAT") != NULL;   // measured no faster, rounds differently
+  if (flat) [enc setComputePipelineState:P_segf[M]];
   [enc setBuffer:hb offset:ho atIndex:1];
   NSUInteger po; id<MTLBuffer> pb = res(moe_part, &po); [enc setBuffer:pb offset:po atIndex:2]; [enc setBuffer:pb offset:po atIndex:3];
   [enc setBuffer:argbuf offset:go + 16 * N atIndex:5];
@@ -570,4 +581,21 @@ void nm5_mtl_moe_grouped(const void *wbase, size_t wspan, const uint64_t *tab, c
   rd(Yd, n * L * 4); rd(inv, n * 4); rd(wt, (size_t)T * 256); wr(y, (size_t)T * L * 4); op();
   [enc setComputePipelineState:T_combine]; setb(Yd, 0); setb(inv, 1); setb(wt, 2); setb(y, 3); [enc setBytes:c length:16 atIndex:4];
   [enc dispatchThreads:MTLSizeMake((size_t)T * L, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+}
+// ---- decode (G): MTP draft head via shortlist (see draft_shortlist in nm5.metal) ----
+void nm5_mtl_draft_head(const void *Wq, float qscale, const void *W8, float scale8, int V, int K, int rows,
+                        const uint16_t *xh, int ldx, float *approx, uint32_t *out) {
+  static float *part; static size_t partn;
+  int nb = (V + 1023) / 1024; size_t need = (size_t)rows * nb * 4 * 8;
+  if (need > partn) { part = nm5_mtl_alloc(need); partn = need; }   // grows outside a step only (first use)
+  nm5_mtl_gemv(1, Wq, V, K, qscale, rows, xh, ldx, approx, V, 0);
+  rd(approx, (size_t)rows * V * 4); rd(xh, ((size_t)(rows - 1) * ldx + K) * 2); wr(part, need); op();
+  [enc setComputePipelineState:P_dsl]; setb(approx, 0); setw(W8, (size_t)V * K, 1); setb(xh, 2); setb(part, 3);
+  struct { uint32_t V, K, ldx, mode; float scale; } p = {(uint32_t)V, (uint32_t)K, (uint32_t)ldx, rows == 1 ? 1u : 0u, scale8};
+  [enc setBytes:&p length:sizeof p atIndex:4];
+  [enc dispatchThreadgroups:MTLSizeMake(nb, rows, 1) threadsPerThreadgroup:MTLSizeMake(1024, 1, 1)];
+  rd(part, need); wr(out, rows * 4); op();
+  [enc setComputePipelineState:P_dpick]; setb(part, 0); setb(out, 1);
+  uint32_t n = nb * 4; [enc setBytes:&n length:4 atIndex:2];
+  [enc dispatchThreadgroups:MTLSizeMake(rows, 1, 1) threadsPerThreadgroup:MTLSizeMake(1024, 1, 1)];
 }

@@ -187,27 +187,25 @@ kernel void rmsnorm_h(device const float *x [[buffer(0)]], device const float *w
 kernel void router_topk(device const float *logit [[buffer(0)]], device const float *bias [[buffer(1)]],
                         device uint *idx [[buffer(2)]], device float *wt [[buffer(3)]],
                         constant uint4 &p [[buffer(4)]],   // E, k, scale bits, norm
-                        uint tid [[thread_position_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
-                        uint lane [[thread_index_in_simdgroup]], uint tn [[threads_per_threadgroup]]) {
-  threadgroup float bv[32]; threadgroup uint bi[32]; threadgroup float sel_s[64]; threadgroup uint sel_i[64];
+                        uint tid [[thread_position_in_threadgroup]], uint tn [[threads_per_threadgroup]]) {
+  // Rank selection (same order as repeated argmax: descending key, ties by lower index): one barrier
+  // instead of 3 per selected expert (was ~27 us per layer, on the MoE critical path).
+  threadgroup float4 keys[256]; threadgroup float sel_s[64]; threadgroup uint sel_i[64];
   uint E = p.x, K = p.y;
   float s = tid < E ? 1.0f / (1.0f + exp(-logit[tid])) : 0.0f;
   float key = tid < E ? s + bias[tid] : -INFINITY;
-  for (uint j = 0; j < K; j++) {
-    float m = simd_max(key);
-    uint cand = (key == m) ? tid : 0xffffffffu;
-    cand = simd_min(cand);
-    if (lane == 0) { bv[sg] = m; bi[sg] = cand; }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (tid == 0) {
-      float best = -INFINITY; uint b = 0;
-      for (uint i = 0; i < tn / 32; i++) if (bv[i] > best || (bv[i] == best && bi[i] < b)) { best = bv[i]; b = bi[i]; }
-      sel_i[j] = b;
+  ((threadgroup float *)keys)[tid] = key;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid < E) {
+    uint rank = 0, n4 = tn / 4;
+    for (uint i = 0; i < n4; i++) {
+      float4 k4 = keys[i]; uint b = i * 4;
+      rank += (k4.x > key || (k4.x == key && b < tid)) + (k4.y > key || (k4.y == key && b + 1 < tid))
+            + (k4.z > key || (k4.z == key && b + 2 < tid)) + (k4.w > key || (k4.w == key && b + 3 < tid));
     }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (tid == sel_i[j]) { sel_s[j] = s; key = -INFINITY; }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (rank < K) { sel_i[rank] = tid; sel_s[rank] = s; }
   }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
   if (tid == 0) {
     float sum = 0.0f;
     for (uint j = 0; j < K; j++) sum += sel_s[j];
@@ -725,27 +723,37 @@ kernel void nvfp4_seg_m(device const uchar *W [[buffer(0)]], device const half *
     SegM sd = segs[si];
     device const uchar *base = W + sd.woff + (ulong)rb * sd.kt * 576 + r * 32 + hh * 16;
     device const uchar *sbase = W + sd.woff + (ulong)rb * sd.kt * 576 + 512 + r * 4 + hh * 2;
+    // Same per-row arithmetic as nvfp4_gemv ((sum w.x) * tile scale, 2 tiles in flight per lane): a row that
+    // did not select this expert costs nothing, so a sparse union reads each expert once at GEMV speed.
     float a[M]; bool on[M];
-    for (int m = 0; m < M; m++) { a[m] = 0.0f; on[m] = coef[si * M + m] != 0.0f; }
-    for (uint k = sg; k < sd.kt; k += nsg) {
-      uint4 q = *(device const uint4 *)(base + (ulong)k * 576);
-      uint s = *(device const ushort *)(sbase + (ulong)k * 576);
-      float sc0 = e4m3f(s & 255) * (1.0f / 256), sc1 = e4m3f(s >> 8) * (1.0f / 256);
-      float2 d[4][4];
-      uint qq[4] = {q.x, q.y, q.z, q.w};
-      for (int j = 0; j < 4; j++) { float sc = j < 2 ? sc0 : sc1;
-        d[j][0] = fp4pair(qq[j]) * sc; d[j][1] = fp4pair(qq[j] >> 4) * sc; d[j][2] = fp4pair(qq[j] >> 8) * sc; d[j][3] = fp4pair(qq[j] >> 12) * sc; }
+    for (int m = 0; m < M; m++) { a[m] = 0.0f; on[m] = (uint)m < T && coef[si * M + m] != 0.0f; }
+    device const half4 *xb = (device const half4 *)(X + sd.xoff + hh * 32);
+    uint k = sg;
+    for (; k + nsg < sd.kt; k += 2 * nsg) {
+      uint4 q0 = *(device const uint4 *)(base + (ulong)k * 576);
+      uint4 q1 = *(device const uint4 *)(base + (ulong)(k + nsg) * 576);
+      uint s0 = *(device const ushort *)(sbase + (ulong)k * 576);
+      uint s1 = *(device const ushort *)(sbase + (ulong)(k + nsg) * 576);
+      float c00 = e4m3f(s0 & 255) * (1.0f / 256), c01 = e4m3f(s0 >> 8) * (1.0f / 256);
+      float c10 = e4m3f(s1 & 255) * (1.0f / 256), c11 = e4m3f(s1 >> 8) * (1.0f / 256);
       for (int m = 0; m < M; m++) {
-        if ((uint)m >= T) break;
         if (!on[m]) continue;
-        device const half4 *x0 = (device const half4 *)(X + sd.xoff + m * sd.xs + k * 64 + hh * 32);
-        float2 s2 = 0.0f;
-        for (int j = 0; j < 4; j++) {
-          float4 xa = float4(x0[2 * j]), xb = float4(x0[2 * j + 1]);
-          s2 = fma(d[j][0], float2(xa.x, xb.x), s2); s2 = fma(d[j][1], float2(xa.y, xb.y), s2);
-          s2 = fma(d[j][2], float2(xa.z, xb.z), s2); s2 = fma(d[j][3], float2(xa.w, xb.w), s2);
-        }
-        a[m] += s2.x + s2.y;
+        device const half4 *x0 = xb + m * (sd.xs / 4) + k * 16, *x1 = xb + m * (sd.xs / 4) + (k + nsg) * 16;
+        a[m] += (dot8_fp4(q0.x, x0[0], x0[1]) + dot8_fp4(q0.y, x0[2], x0[3])) * c00;
+        a[m] += (dot8_fp4(q0.z, x0[4], x0[5]) + dot8_fp4(q0.w, x0[6], x0[7])) * c01;
+        a[m] += (dot8_fp4(q1.x, x1[0], x1[1]) + dot8_fp4(q1.y, x1[2], x1[3])) * c10;
+        a[m] += (dot8_fp4(q1.z, x1[4], x1[5]) + dot8_fp4(q1.w, x1[6], x1[7])) * c11;
+      }
+    }
+    for (; k < sd.kt; k += nsg) {
+      uint4 q0 = *(device const uint4 *)(base + (ulong)k * 576);
+      uint s0 = *(device const ushort *)(sbase + (ulong)k * 576);
+      float c00 = e4m3f(s0 & 255) * (1.0f / 256), c01 = e4m3f(s0 >> 8) * (1.0f / 256);
+      for (int m = 0; m < M; m++) {
+        if (!on[m]) continue;
+        device const half4 *x0 = xb + m * (sd.xs / 4) + k * 16;
+        a[m] += (dot8_fp4(q0.x, x0[0], x0[1]) + dot8_fp4(q0.y, x0[2], x0[3])) * c00;
+        a[m] += (dot8_fp4(q0.z, x0[4], x0[5]) + dot8_fp4(q0.w, x0[6], x0[7])) * c01;
       }
     }
     for (int m = 0; m < M; m++) acc[m] = fma(a[m], coef[si * M + m], acc[m]);
@@ -768,6 +776,68 @@ template [[host_name("nvfp4_seg_m2")]] kernel void nvfp4_seg_m<2>(device const u
 template [[host_name("nvfp4_seg_m4")]] kernel void nvfp4_seg_m<4>(device const uchar *, device const half *, device float *, device half *, device const SegM *, device const NvGrp *, device const float *, constant SegP &, uint2, uint, uint, uint);
 template [[host_name("nvfp4_seg_m8")]] kernel void nvfp4_seg_m<8>(device const uchar *, device const half *, device float *, device half *, device const SegM *, device const NvGrp *, device const float *, constant SegP &, uint2, uint, uint, uint);
 template [[host_name("nvfp4_seg_m16")]] kernel void nvfp4_seg_m<16>(device const uchar *, device const half *, device float *, device half *, device const SegM *, device const NvGrp *, device const float *, constant SegP &, uint2, uint, uint, uint);
+
+// Flat variant for the union down projection: a group's (segment, k-tile) items are spread over the simdgroups
+// as one list (2 items in flight per lane), instead of k-splitting each short segment in turn (467 -> ? GB/s).
+// Per tile: y_m += coef[seg][m] * (W_tile . x_m) for the rows m that selected the segment's expert.
+template <int M>
+kernel void nvfp4_segflat_m(device const uchar *W [[buffer(0)]], device const half *X [[buffer(1)]],
+                            device float *Y [[buffer(2)]], device half *Yh [[buffer(3)]],
+                            device const SegM *segs [[buffer(4)]], device const NvGrp *grps [[buffer(5)]],
+                            device const float *coef [[buffer(6)]], constant SegP &p [[buffer(7)]],
+                            uint2 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                            uint nsg [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float red[8][M][16];
+  NvGrp g = grps[tg.y];
+  if (g.seg0 >= g.seg1) return;
+  uint rb = tg.x, r = lane >> 1, hh = lane & 1, T = p.T;
+  uint kt = segs[g.seg0].kt, n = (g.seg1 - g.seg0) * kt;
+  float acc[M];
+  for (int m = 0; m < M; m++) acc[m] = 0.0f;
+  for (uint w = sg; w < n; w += 2 * nsg) {
+    uint4 q[2]; uint sc[2]; uint si[2]; device const half4 *xb[2]; uint kk[2]; bool v1 = w + nsg < n;
+    for (int j = 0; j < 2; j++) {
+      uint wj = j == 0 ? w : (v1 ? w + nsg : w);
+      si[j] = g.seg0 + wj / kt; kk[j] = wj % kt;
+      SegM sd = segs[si[j]];
+      device const uchar *t = W + sd.woff + ((ulong)rb * kt + kk[j]) * 576;
+      q[j] = *(device const uint4 *)(t + r * 32 + hh * 16);
+      sc[j] = *(device const ushort *)(t + 512 + r * 4 + hh * 2);
+      xb[j] = (device const half4 *)(X + sd.xoff + hh * 32) + kk[j] * 16;
+    }
+    for (int j = 0; j < 2; j++) {
+      if (j == 1 && !v1) break;
+      float c0 = e4m3f(sc[j] & 255) * (1.0f / 256), c1 = e4m3f(sc[j] >> 8) * (1.0f / 256);
+      uint xs4 = segs[si[j]].xs / 4;
+      for (int m = 0; m < M; m++) {
+        if ((uint)m >= T) break;
+        float cf = coef[si[j] * M + m];
+        if (cf == 0.0f) continue;
+        device const half4 *x0 = xb[j] + m * xs4;
+        float v = (dot8_fp4(q[j].x, x0[0], x0[1]) + dot8_fp4(q[j].y, x0[2], x0[3])) * c0;
+        v += (dot8_fp4(q[j].z, x0[4], x0[5]) + dot8_fp4(q[j].w, x0[6], x0[7])) * c1;
+        acc[m] = fma(v, cf, acc[m]);
+      }
+    }
+  }
+  for (int m = 0; m < M; m++) { float v = acc[m] + simd_shuffle_xor(acc[m], 1); if (hh == 0) red[sg][m][r] = v; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  uint t = sg * 32 + lane;
+  if (t < 16 * M && t / 16 < T) {
+    uint m = t / 16, rr = t % 16;
+    float v = 0.0f;
+    for (uint i = 0; i < nsg; i++) v += red[i][m][rr];
+    v *= FP4_FOLD;
+    uint o = g.yoff + m * p.ys + rb * 16 + rr;
+    if (g.flags & 4) v += Y[o];
+    if (g.flags & 1) { v = max(v, 0.0f); v *= v; }
+    if (g.flags & 2) Yh[o] = half(v); else Y[o] = v;
+  }
+}
+template [[host_name("nvfp4_segflat_m2")]] kernel void nvfp4_segflat_m<2>(device const uchar *, device const half *, device float *, device half *, device const SegM *, device const NvGrp *, device const float *, constant SegP &, uint2, uint, uint, uint);
+template [[host_name("nvfp4_segflat_m4")]] kernel void nvfp4_segflat_m<4>(device const uchar *, device const half *, device float *, device half *, device const SegM *, device const NvGrp *, device const float *, constant SegP &, uint2, uint, uint, uint);
+template [[host_name("nvfp4_segflat_m8")]] kernel void nvfp4_segflat_m<8>(device const uchar *, device const half *, device float *, device half *, device const SegM *, device const NvGrp *, device const float *, constant SegP &, uint2, uint, uint, uint);
+template [[host_name("nvfp4_segflat_m16")]] kernel void nvfp4_segflat_m<16>(device const uchar *, device const half *, device float *, device half *, device const SegM *, device const NvGrp *, device const float *, constant SegP &, uint2, uint, uint, uint);
 
 // Union builder (one thread): unique experts over T rows' top-k. Up: group u = expert u, rows' x = latent
 // [T][L]; out h[u][m][I] (relu2, half). Down: one group (index T*k) summing U segments, per-row coefficient
@@ -825,4 +895,81 @@ kernel void touch_pages(device const uint *W [[buffer(0)]], device atomic_uint *
   if (i >= npages) return;
   uint v = W[(ulong)i * 4096];
   if (v == 0x9e3779b9u) atomic_fetch_add_explicit(sink, 1u, memory_order_relaxed);
+}
+
+// =============================================================================================
+// Draft-head shortlist (MTP draft only): approximate logits from an NVFP4 copy of the fp8 lm_head
+// (0.30 instead of 0.54 GB), keep the top DS_K of every 1024-entry vocab block, recompute those rows
+// exactly from the fp8 head with the same per-lane arithmetic as the GEMV that would have produced them
+// (mode 0 = fp8_gemv_m, mode 1 = fp8_gemv), then the argmax over the candidates (ties: lowest index).
+// The draft equals the full head's argmax whenever the true top token is in its block's approx top DS_K.
+// tg = (block, row), 1024 threads. part[row][block][DS_K] = (exact value, index).
+#define DS_K 4
+struct DsP { uint V, K, ldx, mode; float scale; };
+kernel void draft_shortlist(device const float *approx [[buffer(0)]], device const uchar *W [[buffer(1)]],
+                            device const half *X [[buffer(2)]], device float2 *part [[buffer(3)]],
+                            constant DsP &p [[buffer(4)]], uint2 tg [[threadgroup_position_in_grid]],
+                            uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                            uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float bv[32]; threadgroup uint bi[32]; threadgroup uint cand[DS_K];
+  uint row = tg.y, n = tg.x * 1024 + tid;
+  float key = n < p.V ? approx[(ulong)row * p.V + n] : -INFINITY;
+  for (int j = 0; j < DS_K; j++) {
+    float m = simd_max(key);
+    uint c = simd_min(key == m ? n : 0xffffffffu);
+    if (lane == 0) { bv[sg] = m; bi[sg] = c; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+      float b = -INFINITY; uint ix = 0xffffffffu;
+      for (uint i = 0; i < 32; i++) if (bv[i] > b || (bv[i] == b && bi[i] < ix)) { b = bv[i]; ix = bi[i]; }
+      cand[j] = ix;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (n == cand[j]) key = -INFINITY;
+  }
+  if (sg >= DS_K) return;
+  uint c = cand[sg];
+  float v = -INFINITY;
+  if (c < p.V) {
+    device const uchar *w0 = W + (ulong)c * p.K + lane * 16;
+    device const half4 *xv = (device const half4 *)(X + (ulong)row * p.ldx + lane * 16);
+    float acc = 0.0f;
+    for (uint k = 0; k < p.K; k += 512) {
+      uint4 q = *(device const uint4 *)(w0 + k);
+      half4 h0 = xv[k / 4], h1 = xv[k / 4 + 1], h2 = xv[k / 4 + 2], h3 = xv[k / 4 + 3];
+      if (p.mode == 1) {
+        acc += dot4_fp8(q.x, h0) + dot4_fp8(q.y, h1) + dot4_fp8(q.z, h2) + dot4_fp8(q.w, h3);
+      } else {
+        float4 x0 = float4(h0), x1 = float4(h1), x2 = float4(h2), x3 = float4(h3);
+        float2 s = fp8pair(q.x) * x0.xz; s = fma(fp8pair(q.x >> 8), x0.yw, s);
+        s = fma(fp8pair(q.y), x1.xz, s); s = fma(fp8pair(q.y >> 8), x1.yw, s);
+        s = fma(fp8pair(q.z), x2.xz, s); s = fma(fp8pair(q.z >> 8), x2.yw, s);
+        s = fma(fp8pair(q.w), x3.xz, s); s = fma(fp8pair(q.w >> 8), x3.yw, s);
+        acc += s.x + s.y;
+      }
+    }
+    v = simd_sum(acc) * (p.scale * 256.0f);
+  }
+  if (lane == 0) part[((ulong)row * ((p.V + 1023) / 1024) + tg.x) * DS_K + sg] = float2(v, as_type<float>(c));
+}
+// argmax over a row's candidates (exact value, then lowest index). tg = row, 1024 threads.
+kernel void draft_pick(device const float2 *part [[buffer(0)]], device uint *out [[buffer(1)]],
+                       constant uint &n [[buffer(2)]], uint row [[threadgroup_position_in_grid]],
+                       uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                       uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float bv[32]; threadgroup uint bi[32];
+  float b = -INFINITY; uint ix = 0xffffffffu;
+  for (uint i = tid; i < n; i += 1024) {
+    float2 e = part[(ulong)row * n + i]; uint c = as_type<uint>(e.y);
+    if (e.x > b || (e.x == b && c < ix)) { b = e.x; ix = c; }
+  }
+  float m = simd_max(b);
+  uint c = simd_min(b == m ? ix : 0xffffffffu);
+  if (lane == 0) { bv[sg] = m; bi[sg] = c; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    float best = -INFINITY; uint r = 0xffffffffu;
+    for (uint i = 0; i < 32; i++) if (bv[i] > best || (bv[i] == best && bi[i] < r)) { best = bv[i]; r = bi[i]; }
+    out[row] = r;
+  }
 }
