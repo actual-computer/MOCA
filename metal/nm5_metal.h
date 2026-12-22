@@ -76,6 +76,13 @@ void nm5_mtl_kv_append_rows(const float *k, const float *v, uint16_t *Kc, uint16
 void nm5_mtl_attn_rows(const float *qv, const uint16_t *Kc, const uint16_t *Vc, uint16_t *out, int nq, int nkv,
                        int T0, int rows, int ctx, float *part);
 
+// ---- phase 5: tensor-op prefill (tops.metal) ----
+int nm5_mtl_tops_ok(void);
+// returns 1 if handled by the tensor-op GEMM (M >= NM5_GEMM_MIN, default 32); fmt 4 = bf16 weights, f32 A
+int nm5_mtl_gemm_rows(int fmt, const void *W, int N, int K, float scale, int M, const void *A, int ldx, void *y, int ldy, int flags);
+void nm5_mtl_router_rows(const float *logit, const float *bias, uint32_t *idx, float *wt, int E, int k, float scale, int norm, int T);
+void nm5_mtl_moe_grouped(const void *wbase, size_t wspan, const uint64_t *tab, const float *gs, int E,
+                         const uint32_t *idx, const float *wt, int k, int I, int L, int T, const uint16_t *xh, float *y);
 #ifdef __cplusplus
 }
 #endif

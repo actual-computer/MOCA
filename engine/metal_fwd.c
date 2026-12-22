@@ -24,7 +24,7 @@ typedef struct {
 } mlayer;
 
 static struct {
-  int ok, ctx, XW, ck2, kdraft, ovf, tmax, gatef, munion, skip_conv, skip_gn; mlayer *L, M[2]; float *normf, *enorm, *hnorm, *fnorm;
+  int pmax, ok, ctx, XW, ck2, kdraft, ovf, tmax, gatef, munion, skip_conv, skip_gn; mlayer *L, M[2]; float *normf, *enorm, *hnorm, *fnorm;
   float *x, *x2, *xf, *zx, *xbc, *dts, *ys, *logit, *wt, *r, *qv, *kk, *vv, *logits[2], *mlogits, *part, *mx, *mt, *mh;
   uint32_t *idx, *tok[4], *am, *mtok, *mdraft, *ovl, *mdraft2; double ovl_sum, ovl_n, ch_n, ch_ok; int chain;
   uint16_t *xh, *lat, *lat2, *hb, *sh, *ah;
@@ -112,7 +112,11 @@ int metal_init(model *m, int ctx) {
     t = f32_copy(m->mtp_fnorm); G.fnorm = dup_f(t, H); free(t);
   }
   int IP = m->in_proj_dim, MI = m->m_inner, CD = m->conv_dim, NH = m->m_heads, E = m->n_experts, Lt = m->latent;
-  int QD = m->n_heads * m->head_dim, KD = m->n_kv * m->head_dim, T = TMAX;
+  int QD = m->n_heads * m->head_dim, KD = m->n_kv * m->head_dim;
+  // phase 5: prefill chunks of up to pmax rows (tensor-op GEMMs + grouped MoE); per-row buffers sized for pmax
+  G.pmax = getenv("NM5_PMAX") ? atoi(getenv("NM5_PMAX")) : 2048;
+  if (G.pmax < TMAX || !nm5_mtl_tops_ok()) G.pmax = TMAX;
+  int T = G.pmax;
   G.XW = MI > 2 * H ? MI : 2 * H;
   G.x = nm5_mtl_alloc((size_t)T * H * 4); G.xf = nm5_mtl_alloc((size_t)T * H * 4); G.x2 = nm5_mtl_alloc((size_t)T * H * 4); G.zx = nm5_mtl_alloc((size_t)T * IP * 4); G.xbc = nm5_mtl_alloc((size_t)T * CD * 4);
   G.dts = nm5_mtl_alloc((size_t)T * NH * 4); G.ys = nm5_mtl_alloc((size_t)T * MI * 4); G.logit = nm5_mtl_alloc((size_t)T * E * 4);
@@ -121,9 +125,9 @@ int metal_init(model *m, int ctx) {
   for (int i = 0; i < 2; i++) G.logits[i] = nm5_mtl_alloc((size_t)T * m->vocab * 4);
   G.mlogits = nm5_mtl_alloc((size_t)T * m->vocab * 4);
   G.xh = nm5_mtl_alloc((size_t)T * G.XW * 2); G.lat = nm5_mtl_alloc((size_t)T * Lt * 2); G.lat2 = nm5_mtl_alloc((size_t)T * Lt * 2);
-  G.hb = nm5_mtl_alloc((size_t)T * T * m->top_k * m->moe_inter * 2); G.sh = nm5_mtl_alloc((size_t)T * m->sh_inter * 2);
+  G.hb = nm5_mtl_alloc((size_t)TMAX * TMAX * m->top_k * m->moe_inter * 2); G.sh = nm5_mtl_alloc((size_t)T * m->sh_inter * 2);
   G.ah = nm5_mtl_alloc((size_t)T * QD * 2);
-  G.part = nm5_mtl_alloc((size_t)T * m->n_heads * ((ctx + 63) / 64) * 132 * 4);
+  G.part = nm5_mtl_alloc((size_t)TMAX * m->n_heads * ((ctx + 63) / 64) * 132 * 4);
   G.mx = nm5_mtl_alloc((size_t)T * H * 4); G.mt = nm5_mtl_alloc((size_t)T * H * 4); G.mh = nm5_mtl_alloc((size_t)T * H * 4);
   for (int i = 0; i < 4; i++) G.tok[i] = nm5_mtl_alloc(T * 4);
   G.am = nm5_mtl_alloc(T * 4); G.mtok = nm5_mtl_alloc(T * 4); G.mdraft = nm5_mtl_alloc(T * 4);
@@ -174,7 +178,9 @@ static void blk(model *m, layer *l, mlayer *g, float *x, int T, int pos, int ck)
     gemv(l->k, nkv * hd, H, T, G.xh, XW, G.kk, nkv * hd, 0);
     gemv(l->v, nkv * hd, H, T, G.xh, XW, G.vv, nkv * hd, 0);
     nm5_mtl_kv_append_rows(G.kk, G.vv, g->Kc, g->Vc, nkv, pos, T, G.ctx);
-    nm5_mtl_attn_rows(G.qv, g->Kc, g->Vc, G.ah, nq, nkv, pos + 1, T, G.ctx, G.part);
+    for (int r0 = 0; r0 < T; r0 += TMAX)   // part scratch holds TMAX rows
+      nm5_mtl_attn_rows(G.qv + (size_t)r0 * nq * hd, g->Kc, g->Vc, G.ah + (size_t)r0 * nq * hd, nq, nkv, pos + r0 + 1,
+                        T - r0 < TMAX ? T - r0 : TMAX, G.ctx, G.part);
     gemv(l->o, H, nq * hd, T, G.ah, nq * hd, x, H, NM5_ACCUM);
   } else {   // latent MoE, wave order (G): gate | fc1 | shared-up, then router | shared-down, routed, fc2
     int E = m->n_experts, K = m->top_k, I = m->moe_inter, Lt = m->latent, SI = m->sh_inter;
@@ -186,10 +192,13 @@ static void blk(model *m, layer *l, mlayer *g, float *x, int T, int pos, int ck)
     } else gemv(l->gate, E, H, T, G.xh, XW, G.logit, E, 0);
     gemv(l->fc1, Lt, H, T, G.xh, XW, G.lat, Lt, NM5_HALF_OUT);
     gemv(l->sh_up, SI, H, T, G.xh, XW, G.sh, SI, NM5_RELU2 | NM5_HALF_OUT);
-    for (int t = 0; t < T; t++)
+    int grouped = T > TMAX && IDX == G.idx;   // prefill chunk: batched router + grouped experts (tops.metal)
+    if (grouped) nm5_mtl_router_rows(G.logit, g->gb, IDX, G.wt, E, K, m->routed_scale, m->norm_topk, T);
+    else for (int t = 0; t < T; t++)
       nm5_mtl_router(G.logit + (size_t)t * E, g->gb, IDX + t * 64, G.wt + t * 64, E, K, m->routed_scale, m->norm_topk);
     gemv(l->sh_down, H, SI, T, G.sh, SI, x, H, NM5_ACCUM);
-    if (T > 1 && T <= G.munion)   // union kernel only pays at T=2 (M=8 union measured 95 ms/chunk vs 61 per row)
+    if (grouped) nm5_mtl_moe_grouped(g->ebase, g->espan, g->tab, g->gs, E, IDX, G.wt, K, I, Lt, T, G.lat, G.r);
+    else if (T > 1 && T <= G.munion)   // union kernel only pays at T=2 (M=8 union measured 95 ms/chunk vs 61 per row)
       nm5_mtl_moe_rows(g->ebase, g->espan, g->tab, g->gs, E, IDX, G.wt, K, I, Lt, T, G.lat, G.hb, G.r, 0);
     else for (int t = 0; t < T; t++)
       nm5_mtl_moe_gpu(g->ebase, g->espan, g->tab, g->gs, E, IDX + t * 64, G.wt + t * 64, K, I, Lt,
@@ -267,12 +276,12 @@ static void profile(model *m) {
 
 // Host-embedding forward (prefill, eval): T rows in chunks of TMAX, one command buffer per chunk.
 void metal_forward(model *m, const float *x, int T, int pos, float *hid, float *logits, int nlogits) {
-  int H = m->H, V = m->vocab, nc = (T + G.tmax - 1) / G.tmax;
+  int H = m->H, V = m->vocab, cs = T > TMAX ? G.pmax : G.tmax, nc = (T + cs - 1) / cs;
   void *h[2] = {0};
   float *xs[2] = {G.x, G.x2};
   for (int c = 0; c <= nc; c++) {
     if (c < nc) {   // encode + commit chunk c while chunk c-1 runs
-      int c0 = c * G.tmax, n = T - c0 < G.tmax ? T - c0 : G.tmax;
+      int c0 = c * cs, n = T - c0 < cs ? T - c0 : cs;
       float *xb = xs[c & 1];
       memcpy(xb, x + (size_t)c0 * H, (size_t)n * H * 4);
       nm5_mtl_begin();
@@ -282,7 +291,7 @@ void metal_forward(model *m, const float *x, int T, int pos, float *hid, float *
       h[c & 1] = nm5_mtl_commit();
     }
     if (c > 0) {   // finish chunk c-1
-      int p = c - 1, c0 = p * G.tmax, n = T - c0 < G.tmax ? T - c0 : G.tmax;
+      int p = c - 1, c0 = p * cs, n = T - c0 < cs ? T - c0 : cs;
       nm5_mtl_wait(h[p & 1]); h[p & 1] = NULL;
       if (getenv("NM5_DBG")) fprintf(stderr, "chunk %d gpu %.2f ms t=%.3f\n", p, nm5_mtl_last_gpu_ms(), now_s());
       int g0 = T - nlogits > c0 ? T - nlogits : c0, cnt = n - (g0 - c0);

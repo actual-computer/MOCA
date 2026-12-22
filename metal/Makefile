@@ -6,7 +6,10 @@ $(B)/nm5.air: nm5.metal
 	xcrun -sdk macosx metal -O3 -c $< -o $@
 $(B)/nm5.metallib: $(B)/nm5.air
 	xcrun -sdk macosx metallib $< -o $@
-$(B)/nm5_metal.o: nm5_metal.m nm5_metal.h
+$(B)/tops_src.h: tops.metal
+	@mkdir -p $(B)
+	xxd -i $< > $@
+$(B)/nm5_metal.o: nm5_metal.m nm5_metal.h $(B)/tops_src.h
 	@mkdir -p $(B)
 	clang -O2 -fobjc-arc -c $< -o $@
 $(B)/vis_src.h: vis.metal
