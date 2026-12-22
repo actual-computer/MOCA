@@ -199,3 +199,46 @@ so the next lever is a sparse union MoE kernel (each selected expert read once, 
 the existing union kernel computes all M rows per expert and is compute bound): ~4 ms of a ~37 ms T=3 step.
 Other measured levers not done: MTP lm_head is a second 0.54 GB read per step (a vocab-pruned or NVFP4 draft head is
 lossless for spec decode since only acceptance can change).
+
+## Phase 5 (G, Mac hillclimb): screenshot -> action latency
+
+Everything below: `NM5_BACKEND=metal`, packed model, under `bench/gpulock.sh` (note: the box showed 34-40% GPU
+utilization from other processes at every lock acquisition this session, so wall numbers are pessimistic).
+
+| metric | phase 4 | phase 5 | command |
+|---|---|---|---|
+| vision tower 1280x800 (1000 rows) | 251 s CPU (NOTES-V) | **669-677 ms** GPU, rel L2 8.3e-6 vs C tower | `engine/build/visbench models/packed cua-eval/out/vp_app_1280.f32 800 1280 cua-eval/out/vp_app_1280.emb.f32 3` |
+| prefill 1k / 3k random tokens | 129 tok/s | **1041 / 1040 tok/s** (best of 3) | `engine/test/phase5_bench.sh` |
+| greedy decode (chat prompts) | 47-49 | 43-47 (noisy, shared GPU) | `engine/test/specbench.sh 3` |
+| spec k=3 decode | 66-77 wall | 55-72 wall; GPU ms/step 36.2-40.3 (was 36.7-40.4) | `engine/test/specbench.sh 3 --spec` |
+| spec on random prompt (acceptance 0) | 33.8 | **45.6** (greedy fallback) | `m5 --bench --n 128 --prompt-len 128 --spec` |
+| gate (CONTRACT v1.1) | 98.98% / 0.0016 | **98.72% / KL 0.00054, pass** | `engine/test/eval_real.sh metal5b` |
+| ScreenSpot-v2 subset n=204, engine-native vision, end to end | 90.2% (ref tower) | **90.69%**, median e2e 9.76 s (vision 3.77 s, prefill 4.52 s, 2960 image tokens, 11 gen tokens) | `cua-eval$ uv run python ../engine/test/screenspot_e2e.py --set v2 --spec` |
+
+e2e = vision + prefill + decode in one `m5 --image` process, model already loaded (load_s excluded; reported separately).
+A 1280x800 screenshot (1000 image tokens): vision 0.30-0.55 s + prefill 0.65 s + ~10 tokens => **1.1-1.2 s** to the
+action (the first ScreenSpot items, `engine/test/results/ss_v2_e2e_spec.jsonl`).
+
+What was done:
+- Vision tower on Metal (`metal/vis.metal`, `metal/nm5_vis.m`): MetalPerformancePrimitives `matmul2d` GEMMs with fp32
+  activations x bf16 weights (15 TFLOPS; half activations 28-30 TFLOPS but rel L2 2.5e-4 end-to-end, rejected), fused
+  flash attention (matmul2d into cooperative tensors, online softmax through threadgroup memory, 32 queries x 64 keys
+  per threadgroup was the best tile), norm/bias/GELU/pixel-shuffle/projector all on GPU. Selected automatically with
+  the metal backend; `NM5_VISION=cpu|metal`, `NM5_VIS_PREC=h|g|a` for the half variants.
+  Unfused attention (S matrix per head) was 1.7x slower and needs NH*T^2 floats; now allocated only on demand.
+- Tensor-op prefill (`metal/tops.metal`): fp8 weights via `metal_fp8_e4m3_format` tensors straight from the map, bf16
+  likewise, NVFP4 by dequantizing 64x64 tiles into threadgroup half then `matmul2d` multiply_accumulate; batched router;
+  routed experts grouped by expert (bucket/scan/scatter in one threadgroup, each expert's weights read once per
+  2048-row chunk). Chunk size `NM5_PMAX` (default 2048; 1024 is ~3% slower at 3k). `NM5_NOTOPS=1` restores phase 4.
+- MTP prompt pass in prefill-size chunks, lm_head on the last row only (was 64-row chunks with full lm_head).
+- Greedy fallback: after 8 verify steps with <= 1 accepted draft, finish with pipelined greedy (`NM5_SPEC_FB`).
+- Sparse union MoE (union kernel computes only the rows that selected each expert; union now used through T=3):
+  `NM5_PROFILE=1 NM5_PT=3` layers 32.4 -> 28.2 ms with overlapping rows, but on real chat prompts only 0.0-0.8 ms/step
+  (36.4 vs 37.2 ms p01) since 3 real rows rarely share experts. `NM5_MOE_UNION=2 NM5_UNION_DENSE=1` = phase 4.
+
+Not done / next levers (measured where stated):
+- Vision at 3.3k-token screenshots is 3.8-4.9 s: attention is O(T^2) over ~13k patches; ViT windowing is not in the
+  model, so the lever is a faster flash kernel (half QK^T with fp32 softmax) — rel L2 must stay < 1e-4.
+- Prefill falls from 1040 tok/s (random 3k text) to 580-840 tok/s inside the ScreenSpot runs (image rows route to
+  more distinct experts; attention over longer contexts). Expert GEMM uses BM=64 rows; small experts waste the tile.
+- Draft lm_head: still the full 0.54 GB bf16 head each step.

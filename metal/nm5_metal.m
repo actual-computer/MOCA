@@ -446,7 +446,8 @@ void nm5_mtl_moe_rows(const void *wbase, size_t wspan, const uint64_t *tab, cons
   [enc setComputePipelineState:P_union];
   setb(tab, 0); setb(gs, 1); setb(idx, 2); setb(wt, 3);
   [enc setBuffer:argbuf offset:so atIndex:4]; [enc setBuffer:argbuf offset:go atIndex:5]; [enc setBuffer:argbuf offset:co atIndex:6];
-  struct { uint32_t k, I, L, T, M, P; uint64_t boff; } p = {(uint32_t)k, (uint32_t)I, (uint32_t)L, (uint32_t)T, (uint32_t)M, (uint32_t)MOE_P, (uint64_t)wo};
+  static int dense = -1; if (dense < 0) dense = getenv("NM5_UNION_DENSE") != NULL;   // phase 5: sparse union by default
+  struct { uint32_t k, I, L, T, M, P, dense; uint64_t boff; } p = {(uint32_t)k, (uint32_t)I, (uint32_t)L, (uint32_t)T, (uint32_t)M, (uint32_t)MOE_P, (uint32_t)dense, (uint64_t)wo};
   [enc setBytes:&p length:sizeof p atIndex:7];
   [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake((N + 31) / 32 * 32 > 32 ? (N + 31) / 32 * 32 : 32, 1, 1)];
   NSUInteger xo, ho, yo;

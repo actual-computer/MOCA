@@ -725,8 +725,8 @@ kernel void nvfp4_seg_m(device const uchar *W [[buffer(0)]], device const half *
     SegM sd = segs[si];
     device const uchar *base = W + sd.woff + (ulong)rb * sd.kt * 576 + r * 32 + hh * 16;
     device const uchar *sbase = W + sd.woff + (ulong)rb * sd.kt * 576 + 512 + r * 4 + hh * 2;
-    float a[M];
-    for (int m = 0; m < M; m++) a[m] = 0.0f;
+    float a[M]; bool on[M];
+    for (int m = 0; m < M; m++) { a[m] = 0.0f; on[m] = coef[si * M + m] != 0.0f; }
     for (uint k = sg; k < sd.kt; k += nsg) {
       uint4 q = *(device const uint4 *)(base + (ulong)k * 576);
       uint s = *(device const ushort *)(sbase + (ulong)k * 576);
@@ -737,6 +737,7 @@ kernel void nvfp4_seg_m(device const uchar *W [[buffer(0)]], device const half *
         d[j][0] = fp4pair(qq[j]) * sc; d[j][1] = fp4pair(qq[j] >> 4) * sc; d[j][2] = fp4pair(qq[j] >> 8) * sc; d[j][3] = fp4pair(qq[j] >> 12) * sc; }
       for (int m = 0; m < M; m++) {
         if ((uint)m >= T) break;
+        if (!on[m]) continue;
         device const half4 *x0 = (device const half4 *)(X + sd.xoff + m * sd.xs + k * 64 + hh * 32);
         float2 s2 = 0.0f;
         for (int j = 0; j < 4; j++) {
@@ -771,7 +772,7 @@ template [[host_name("nvfp4_seg_m16")]] kernel void nvfp4_seg_m<16>(device const
 // Union builder (one thread): unique experts over T rows' top-k. Up: group u = expert u, rows' x = latent
 // [T][L]; out h[u][m][I] (relu2, half). Down: one group (index T*k) summing U segments, per-row coefficient
 // = down global * routing weight if the row picked the expert, else 0. Slots >= U are empty groups.
-struct MoeU { uint k, I, L, T, M, P; ulong boff; };
+struct MoeU { uint k, I, L, T, M, P, dense; ulong boff; };
 kernel void moe_union(device const ulong2 *tab [[buffer(0)]], device const float2 *gs [[buffer(1)]],
                       device const uint *idx [[buffer(2)]], device const float *wt [[buffer(3)]],
                       device SegM *segs [[buffer(4)]], device NvGrp *grps [[buffer(5)]],
@@ -792,10 +793,10 @@ kernel void moe_union(device const ulong2 *tab [[buffer(0)]], device const float
       segs[u] = SegM{tb.x + p.boff, 0u, p.L / 64, p.L, 0u};
       grps[u] = NvGrp{u, u + 1, u * M * p.I, 3u};
       segs[N + u] = SegM{tb.y + p.boff, u * M * p.I, p.I / 64, p.I, 0u};
-      for (uint m = 0; m < M; m++) {
-        coef[u * M + m] = g.x;
-        float c = 0.0f;
-        if (m < p.T) for (uint j = 0; j < p.k; j++) if (ids[m * p.k + j] == e) c = g.y * wt[m * 64 + j];
+      for (uint m = 0; m < M; m++) {   // sparse union (phase 5): rows that did not select e get coefficient 0
+        float c = 0.0f; bool sel = false;
+        if (m < p.T) for (uint j = 0; j < p.k; j++) if (ids[m * p.k + j] == e) { c = g.y * wt[m * 64 + j]; sel = true; }
+        coef[u * M + m] = sel || p.dense ? g.x : 0.0f;
         coef[(N + u) * M + m] = c;
       }
     }

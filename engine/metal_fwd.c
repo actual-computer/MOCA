@@ -134,7 +134,7 @@ int metal_init(model *m, int ctx) {
   G.ck2 = -1; G.kdraft = getenv("NM5_K") ? atoi(getenv("NM5_K")) : 3;   // phase 4: 2 drafts (chained MTP) default
   G.chain = getenv("NM5_CHAIN") ? atoi(getenv("NM5_CHAIN")) : 0; G.mdraft2 = nm5_mtl_alloc(T * 4);
   if (getenv("NM5_OVL")) G.ovl = nm5_mtl_alloc((size_t)NL * 2 * 64 * 4);
-  G.ovf = getenv("NM5_OVF") != NULL; G.gatef = !getenv("NM5_GATE_H"); G.munion = getenv("NM5_MOE_UNION") ? atoi(getenv("NM5_MOE_UNION")) : 2;
+  G.ovf = getenv("NM5_OVF") != NULL; G.gatef = !getenv("NM5_GATE_H"); G.munion = getenv("NM5_MOE_UNION") ? atoi(getenv("NM5_MOE_UNION")) : 3;   // phase 5: sparse union through T=3
   G.skip_conv = getenv("NM5_SKIP_CONV") != NULL; G.skip_gn = getenv("NM5_SKIP_GN") != NULL;   // timing experiments only
   G.tmax = getenv("NM5_TMAX") ? atoi(getenv("NM5_TMAX")) : 8;   // M=16 kernels measured slower than 2 x M=8 if (G.tmax < 1 || G.tmax > TMAX) G.tmax = TMAX;
   G.ok = 1;
