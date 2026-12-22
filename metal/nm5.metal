@@ -598,13 +598,13 @@ kernel void argmax_rows(device const float *lg [[buffer(0)]], device uint *out [
 
 // Mamba conv over T rows (sequential in time, window in registers). Thread = channel.
 // State read from cin; after row ck (if < T) written to cck; final state to cout.
-struct ConvP { uint MI, CD, NH, T, IP, ck; };
+struct ConvP { uint MI, CD, NH, T, IP, ck, ck2, _p; };
 kernel void mamba_conv_rows(device const float *zx [[buffer(0)]], device const float *cin [[buffer(1)]],
                             device float *cout [[buffer(2)]], device float *cck [[buffer(3)]],
                             device const float *cw [[buffer(4)]], device const float *cb [[buffer(5)]],
                             device float *xbc [[buffer(6)]], device const float *dtb [[buffer(7)]],
                             device float *dts [[buffer(8)]], constant ConvP &p [[buffer(9)]],
-                            uint c [[thread_position_in_grid]]) {
+                            device float *cck2 [[buffer(10)]], uint c [[thread_position_in_grid]]) {
   uint CD = p.CD;
   if (c < CD) {
     float w0 = cin[c], w1 = cin[CD + c], w2 = cin[2 * CD + c];
@@ -616,6 +616,7 @@ kernel void mamba_conv_rows(device const float *zx [[buffer(0)]], device const f
       w0 = w1; w1 = w2; w2 = x;
       xbc[t * CD + c] = a / (1.0f + exp(-a));
       if (t == p.ck) { cck[c] = w0; cck[CD + c] = w1; cck[2 * CD + c] = w2; }
+      if (t == p.ck2) { cck2[c] = w0; cck2[CD + c] = w1; cck2[2 * CD + c] = w2; }
     }
     cout[c] = w0; cout[CD + c] = w1; cout[2 * CD + c] = w2;
   }
@@ -626,12 +627,12 @@ kernel void mamba_conv_rows(device const float *zx [[buffer(0)]], device const f
 }
 
 // Mamba SSM over T rows: simdgroup per (h,p), lane holds 4 of 128 states in a register across rows.
-struct SsmP { uint NH, HD, G, T, IP, CD, ck, _p; };
+struct SsmP { uint NH, HD, G, T, IP, CD, ck, ck2; };
 kernel void mamba_ssm_rows(device const float4 *Sin [[buffer(0)]], device float4 *Sout [[buffer(1)]],
                            device float4 *Sck [[buffer(2)]], device const float *xbc [[buffer(3)]],
                            device const float *dts [[buffer(4)]], device const float *A [[buffer(5)]],
                            device const float *Dp [[buffer(6)]], device const float *zx [[buffer(7)]],
-                           device float *y [[buffer(8)]], constant SsmP &p [[buffer(9)]],
+                           device float *y [[buffer(8)]], constant SsmP &p [[buffer(9)]], device float4 *Sck2 [[buffer(10)]],
                            uint gid [[simdgroup_index_in_threadgroup]], uint tgi [[threadgroup_position_in_grid]],
                            uint nsg [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
   uint NH = p.NH, HD = p.HD, G = p.G, MI = NH * HD;
@@ -650,6 +651,7 @@ kernel void mamba_ssm_rows(device const float4 *Sin [[buffer(0)]], device float4
     float acc = simd_sum(dot(s, C));
     if (lane == 0) { float z = zx[t * p.IP + hp]; y[t * MI + hp] = (acc + Dh * x) * (z / (1.0f + exp(-z))); }
     if (t == p.ck) Sck[si] = s;
+    if (t == p.ck2) Sck2[si] = s;
   }
   Sout[si] = s;
 }

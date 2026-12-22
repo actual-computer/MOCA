@@ -66,10 +66,10 @@ void nm5_mtl_rmsnorm_rows(const float *x, int ldx, const float *w, void *out, in
 void nm5_mtl_group_rmsnorm_rows(const float *y, const float *w, uint16_t *out, int n, int gs, int rows, float eps);
 void nm5_mtl_embed(const void *E, size_t ebytes, const uint32_t *tok, float *x, int H, int rows);
 void nm5_mtl_argmax(const float *lg, uint32_t *out, int V, int rows);
-void nm5_mtl_mamba_conv_rows(const float *zx, int IP, const float *cin, float *cout, float *cck, int ck,
+void nm5_mtl_mamba_conv_rows(const float *zx, int IP, const float *cin, float *cout, float *cck, int ck, float *cck2, int ck2,
                              const float *cw, const float *cb, float *xbc, const float *dtb, float *dts,
                              int MI, int CD, int NH, int T);
-void nm5_mtl_mamba_ssm_rows(const float *Sin, float *Sout, float *Sck, int ck, const float *xbc, const float *dts,
+void nm5_mtl_mamba_ssm_rows(const float *Sin, float *Sout, float *Sck, int ck, float *Sck2, int ck2, const float *xbc, const float *dts,
                             const float *A, const float *D, const float *zx, int IP, float *y,
                             int NH, int HD, int G, int CD, int T);
 void nm5_mtl_kv_append_rows(const float *k, const float *v, uint16_t *Kc, uint16_t *Vc, int nkv, int t0, int rows, int ctx);

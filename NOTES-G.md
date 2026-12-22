@@ -124,3 +124,78 @@ Not done / measured as small:
 - Spec worst case (degenerate loops): no adaptive fallback to greedy yet (MTP KV would need the skipped pairs).
 Knobs: NM5_TMAX (prefill rows, default 8), NM5_MOE_UNION (max T for the union MoE, default 2), NM5_MOE_P,
 NM5_GATE_H=1 (old fp16 router input), NM5_NOWARM, NM5_DBG (GPU ms/step), NM5_PROFILE (piece timings), NM5_OVF.
+
+
+## Phase 4 (G): zero-copy audit, Apple Neural Engine, measured spec roofline, k=3 drafts
+Box was shared (a cua-eval agent and unrelated jobs ran between our lock holds): every run below holds
+/tmp/nm5-gpu.lock (`bench/gpulock.sh <cmd>`, waits for the lock then for GPU utilization < 10%). Wall tok/s still
+swung up to 2x between back-to-back identical runs (greedy 24-49 tok/s in one session; model.bin 100% resident,
+`bench/membw/resident`), so spec variants are compared on best-of-n wall AND min GPU ms/step (NM5_DBG).
+
+### (a) Zero-copy / page mapping: nothing left to gain (measured)
+`metal/build/zcbench models/packed/model.bin <GiB> 5` (metal/zcbench.m): same GPU read kernel over differently
+backed buffers, stream vs 3 MiB chunks (one MoE expert) in random order, GPU timestamps, best of 5:
+| backing | 16 GiB stream | 16 GiB 3 MiB chunks |
+|---|---|---|
+| model.bin MAP_SHARED PROT_READ + newBufferWithBytesNoCopy (engine path) | 601.8 | 599.4 |
+| anonymous mmap (16 KiB pages) NoCopy | 600.2 | 597.9 |
+| newBufferWithLength Shared (driver alloc) | 576.4 | 585.7 |
+| newBufferWithLength Private (GPU only) | 597.3 | 598.0 |
+Whole 69 GiB of model.bin: stream 595.5, random 3 MiB chunks 594.1 GB/s; with an MTLResidencySet holding the file buffer
+attached to the queue: 601.5 / 592.8 (noise). So: no TLB/page-walk penalty on the GPU over the full 75 GB map in steady
+state, no gain from driver-allocated or private storage (which would also need a 75 GB copy), residency sets do nothing
+once pages are resident (the engine's warm-up already touches every page; first touch costs 1-2 s once).
+Superpages: `mach_vm_allocate(VM_FLAGS_SUPERPAGE_SIZE_ANY)` -> KERN_INVALID_ARGUMENT on macOS 27/arm64 (unsupported).
+A residency set holding the 75 GB file + 64 GB of test buffers failed command buffers with "Insufficient Memory".
+Per-token host<->GPU traffic: greedy reads back 4 B (argmax token), spec reads am/mdraft (<= 16 B); no copies.
+mlock/wiring not tried: pages are already resident and the GPU shows full bandwidth, so wiring cannot raise it.
+Rated M5 Max (40-core GPU, 128 GB) bandwidth: 614 GB/s (Apple Mac Studio tech specs, support.apple.com/en-us/128107).
+Measured GPU 587-602 GB/s = 96-98% of rated. The GPU alone saturates DRAM.
+
+### (b) Apple Neural Engine: does not help decode (measured)
+bench/ane/anebench.py (coremltools 9.0, public Core ML only, `uv` venv in bench/ane/.venv): 16 stacked linear layers
+8192x8192, 1 row (decode GEMV), compute_units CPU_AND_NE, placement checked with MLComputePlan.
+| weights | placed on | Core ML CPU_AND_NE time | weight GB/s |
+|---|---|---|---|
+| fp16 (2.15 GB; also 64 x 4096^2) | CPU (Core ML will not put these fp16 linears on the ANE) | 29.8 ms | 72 |
+| int8 per-channel (1.07 GB) | Neural Engine | 7.41 ms | 145 |
+| 4-bit palettized, group 16 (0.54 GB) | Neural Engine | 6.95 ms | 77 |
+| int4 per-block | CPU | - | - |
+Concurrency (`anebench.py concurrent gemv_int8`): GPU stream alone 591.4 best / 575.0 mean GB/s; with the ANE int8 loop
+running: GPU 449.3 / 425.0 GB/s while the ANE kept 139 GB/s. Combined 564-588 GB/s = the GPU-alone figure: the ANE takes
+DRAM bandwidth 1:1 from the GPU. No net bandwidth, so offloading any bandwidth-bound part of decode (MTP head, lm_head,
+experts) to the ANE cannot speed it up; it would also need our NVFP4/FP8 weights re-encoded into Core ML int8/palette
+format (a second copy of the bytes it serves; 75 GB model + copy does not fit 128 GB for the whole model). Prefill on
+this model is bound by per-row routed-expert reads, not FLOPs, so a prefill split does not help either. No ANE offload built.
+
+### (c) Measured spec-decode roofline and k=3 (two chained drafts)
+Expert overlap between the two verify rows (`NM5_OVL=1 ... --spec`, 40 MoE layers x every step, p01/p03/p05/p07):
+7.22 / 8.72 / 7.76 / 7.37 of 22 shared, mean 7.77 (35%), so the 2-row union is 36.2 experts/layer, not 44.
+MTP head bytes (manifest): eh_proj + attention + router/latent + shared expert BF16/NVFP4 = 0.184 GB, plus its routed
+experts (3.1 MB each) and a second lm_head read (0.537 GB): ~0.83 GB per step for 2 rows.
+k=2 step: main non-expert 7.38 + experts 2.725 x 36.2/22 = 4.49 + Mamba checkpoint write 0.17 + MTP 0.83 = 12.87 GB
+-> 21.9 ms at 587.3 GB/s; x 1.954 tokens/step (95.4% acceptance) = **89.2 tok/s spec roofline** (k=2). Measured 27.3-28.6
+ms/step GPU = 77-80% of it.
+Chaining: MTP run again on its own output (row's MTP block output -> MTP final_layernorm -> hnorm, + embedding of the
+first draft) predicts the 2nd draft: `NM5_CHAIN=2`: 55/58, 45/53, 60/63, 56/61 = 216/235 = 91.9% correct given the 1st
+was accepted. With norm_f instead of final_layernorm (`NM5_CHAIN=1`): 53/235 = 22.6%. So k=3 drafts are viable.
+Implemented (NM5_K=3, now default with --spec; NM5_K=2 = phase 3 path): verify [y, d1, d2] as T=3 (M=3 GEMVs run the M=4
+kernels: one weight pass; NM5_NOPAD3=1 for 2+1), Mamba conv/SSM state kept after rows 0 / 1 / 2 in 3 buffers per layer
+(kernels take a second checkpoint row ck2), accept a = 0..2 drafts = advance the buffer index by a. The chained draft is
+computed on the last row only, so a T=3 step follows only a fully accepted step (else T=2); next step pre-encoded assuming
+full accept. Token ids identical to greedy for p05/p07 (p01/p03 diverge at the same kind of near-tie as k=2).
+`NM5_PROFILE=1 NM5_PT=3`: layers T=1 19.2, T=2 23.0, T=3 31.8 ms (union MoE at T=3 is worse: 36.6; per-row is used).
+
+| variant (packed, chat prompts p01/p03/p05/p07) | tokens/step | min GPU ms/step | GPU-time tok/s | best wall tok/s (n=8-11, noisy box) | gate |
+|---|---|---|---|---|---|
+| greedy | 1 | 20.4-21.3 | 47-49 | 47.4 / 47.3 / 48.9 / 46.8 | pass |
+| MTP k=2 | 1.97 / 1.91 / 2.00 / 2.00 | 28.4-28.8 | 68.4 / 67.2 / 69.9 / 69.8 (mean 68.8) | 58.9 / 56.5 / 64.9 / 60.8 | lossless vs greedy |
+| MTP k=3 (shipped default) | 2.78 / 2.42 / 2.91 / 2.78 | 36.7-38.3 | 74.6 / 65.9 / 76.1 / 75.8 (mean 73.1, +6%) | 66.4 / 57.0 / 76.6 / 61.5 | lossless vs greedy |
+Gate after the change (`NM5_BACKEND=metal engine/test/eval_real.sh metal4`): top-1 98.98%, KL 0.00158, pass (prefill uses
+the M=3 padding).
+k=3 roofline (estimate; 3-row union not measured, assumed ~46.5 experts/layer): stationary 88.6% T=3 steps, 2.73
+tokens/step, ~15.0 GB/step -> ~107 tok/s. Our T=3 step reads every row's experts separately (8.2 GB instead of ~5.8),
+so the next lever is a sparse union MoE kernel (each selected expert read once, only its selecting rows computed;
+the existing union kernel computes all M rows per expert and is compute bound): ~4 ms of a ~37 ms T=3 step.
+Other measured levers not done: MTP lm_head is a second 0.54 GB read per step (a vocab-pruned or NVFP4 draft head is
+lossless for spec decode since only acceptance can change).

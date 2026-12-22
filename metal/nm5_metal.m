@@ -16,7 +16,7 @@ static int nR;
 typedef struct { uintptr_t a, b; } rng;
 static rng pr[1024], pw[1024], orr[16], ow[16]; static int npr, npw, nor, now_;
 static double last_ms;
-static int NV_SG = 8;
+static int NV_SG = 8, pad3 = 1;
 static id<MTLComputePipelineState> P_fp8m[17], P_bfm[17], P_nvm[17], P_rrows, P_grows, P_emb, P_amax, P_convr, P_ssmr, P_kvr;
 static int argside; static id<MTLComputePipelineState> P_segm[17], P_union, P_sump, P_touch; static float *moe_part; static int MOE_P = 4; static id<MTLComputePipelineState> P_bfx[17];
 static id<MTLComputePipelineState> P_nv, P_fp8, P_bf, P_rms, P_grms, P_conv, P_ssm, P_route, P_kv, P_attn, P_cvt, P_add, P_moeseg, P_amerge;
@@ -54,6 +54,7 @@ int nm5_mtl_init(const char *path) {
   moe_part = nm5_mtl_alloc((size_t)16 * 16 * 4096 * 4);
   P_rrows = pso(lib, "rmsnorm_rows"); P_grows = pso(lib, "group_rmsnorm_rows"); P_emb = pso(lib, "embed_gather");
   P_amax = pso(lib, "argmax_rows"); P_convr = pso(lib, "mamba_conv_rows"); P_ssmr = pso(lib, "mamba_ssm_rows"); P_kvr = pso(lib, "kv_append_rows");
+  if (getenv("NM5_NOPAD3")) pad3 = 0;
   if (getenv("NM5_NV_SG")) NV_SG = atoi(getenv("NM5_NV_SG"));
   argmem = nm5_mtl_alloc(ARGSZ);
   for (int i = 0; i < nR; i++) if ((uintptr_t)argmem == R[i].base) argbuf = R[i].buf;
@@ -332,7 +333,9 @@ void nm5_mtl_gemv(int fmt, const void *W, int N, int K, float scale, int M, cons
       else gemv_m(fmt == 2 ? P_fp8m[2] : P_bfm[2], fmt, W, N, K, scale, 1, xh, ldx, y, ldy, flags);   // unreachable in practice
       return;
     }
-    int m = M >= 16 ? 16 : M >= 8 ? 8 : M >= 4 ? 4 : 2;
+    int m = M >= 16 ? 16 : M >= 8 ? 8 : M >= 4 ? 4 : M == 3 && pad3 ? 4 : 2;
+    if (m > M) {   // M=3 run as the M=4 kernel: rows >= M are computed from stale inputs and never read
+      gemv_m(fmt == 1 ? P_nvm[m] : fmt == 2 ? P_fp8m[m] : P_bfm[m], fmt, W, N, K, scale, m, xh, ldx, y, ldy, flags); return; }
     gemv_m(fmt == 1 ? P_nvm[m] : fmt == 2 ? P_fp8m[m] : P_bfm[m], fmt, W, N, K, scale, m, xh, ldx, y, ldy, flags);
     M -= m; xh += (size_t)m * ldx; y = (char *)y + (size_t)m * ldy * ob;
   }
@@ -363,26 +366,26 @@ void nm5_mtl_argmax(const float *lg, uint32_t *out, int V, int rows) {
   [enc dispatchThreadgroups:MTLSizeMake(rows, 1, 1) threadsPerThreadgroup:MTLSizeMake(1024, 1, 1)];
 }
 void nm5_mtl_mamba_conv_rows(const float *zx, int IP, const float *cin, float *cout, float *cck, int ck,
-                             const float *cw, const float *cb_, float *xbc, const float *dtb, float *dts,
+                             float *cck2, int ck2, const float *cw, const float *cb_, float *xbc, const float *dtb, float *dts,
                              int MI, int CD, int NH, int T) {
-  rd(zx, (size_t)T * IP * 4); rd(cin, CD * 12); wr(cout, CD * 12); if (ck >= 0) wr(cck, CD * 12);
+  rd(zx, (size_t)T * IP * 4); rd(cin, CD * 12); wr(cout, CD * 12); if (ck >= 0) wr(cck, CD * 12); if (ck2 >= 0) wr(cck2, CD * 12);
   wr(xbc, (size_t)T * CD * 4); wr(dts, (size_t)T * NH * 4); op();
   [enc setComputePipelineState:P_convr];
   setb(zx, 0); setb(cin, 1); setb(cout, 2); setb(cck ? cck : cout, 3); setb(cw, 4); setb(cb_, 5); setb(xbc, 6); setb(dtb, 7); setb(dts, 8);
-  uint32_t p[6] = {(uint32_t)MI, (uint32_t)CD, (uint32_t)NH, (uint32_t)T, (uint32_t)IP, (uint32_t)ck};
-  [enc setBytes:p length:24 atIndex:9];
+  uint32_t p[8] = {(uint32_t)MI, (uint32_t)CD, (uint32_t)NH, (uint32_t)T, (uint32_t)IP, (uint32_t)ck, (uint32_t)ck2, 0};
+  [enc setBytes:p length:32 atIndex:9]; setb(cck2 ? cck2 : cout, 10);
   [enc dispatchThreads:MTLSizeMake(CD, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
-void nm5_mtl_mamba_ssm_rows(const float *Sin, float *Sout, float *Sck, int ck, const float *xbc, const float *dts,
+void nm5_mtl_mamba_ssm_rows(const float *Sin, float *Sout, float *Sck, int ck, float *Sck2, int ck2, const float *xbc, const float *dts,
                             const float *A, const float *D, const float *zx, int IP, float *y,
                             int NH, int HD, int G, int CD, int T) {
   size_t ss = (size_t)NH * HD * 128 * 4;
-  rd(Sin, ss); wr(Sout, ss); if (ck >= 0) wr(Sck, ss); rd(xbc, (size_t)T * CD * 4); rd(dts, (size_t)T * NH * 4);
+  rd(Sin, ss); wr(Sout, ss); if (ck >= 0) wr(Sck, ss); if (ck2 >= 0) wr(Sck2, ss); rd(xbc, (size_t)T * CD * 4); rd(dts, (size_t)T * NH * 4);
   rd(zx, (size_t)T * IP * 4); wr(y, (size_t)T * NH * HD * 4); op();
   [enc setComputePipelineState:P_ssmr];
   setb(Sin, 0); setb(Sout, 1); setb(Sck ? Sck : Sout, 2); setb(xbc, 3); setb(dts, 4); setb(A, 5); setb(D, 6); setb(zx, 7); setb(y, 8);
-  uint32_t p[8] = {(uint32_t)NH, (uint32_t)HD, (uint32_t)G, (uint32_t)T, (uint32_t)IP, (uint32_t)CD, (uint32_t)ck, 0};
-  [enc setBytes:p length:32 atIndex:9];
+  uint32_t p[8] = {(uint32_t)NH, (uint32_t)HD, (uint32_t)G, (uint32_t)T, (uint32_t)IP, (uint32_t)CD, (uint32_t)ck, (uint32_t)ck2};
+  [enc setBytes:p length:32 atIndex:9]; setb(Sck2 ? Sck2 : Sout, 10);
   [enc dispatchThreadgroups:MTLSizeMake(NH * HD / 8, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
 void nm5_mtl_kv_append_rows(const float *k, const float *v, uint16_t *Kc, uint16_t *Vc, int nkv, int t0, int rows, int ctx) {
@@ -417,7 +420,8 @@ void nm5_mtl_attn_rows(const float *qv, const uint16_t *Kc, const uint16_t *Vc, 
 // bf16 weights, fp32 activations x [M][ldx], fp32 out
 void nm5_mtl_bf16_xf(const void *W, int N, int K, float scale, int M, const float *x, int ldx, float *y, int ldy, int flags) {
   while (M > 0) {
-    int m = M >= 16 ? 16 : M >= 8 ? 8 : M >= 4 ? 4 : M >= 2 ? 2 : 1;
+    int m = M >= 16 ? 16 : M >= 8 ? 8 : M >= 4 ? 4 : M == 3 && pad3 ? 4 : M >= 2 ? 2 : 1;
+    if (m > M) { gemv_m(P_bfx[m], 4, W, N, K, scale, m, x, ldx, y, ldy, flags & NM5_ACCUM); return; }
     gemv_m(P_bfx[m], 4, W, N, K, scale, m, x, ldx, y, ldy, flags & NM5_ACCUM);
     M -= m; x += (size_t)m * ldx; y += (size_t)m * ldy;
   }
