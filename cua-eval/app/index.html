@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Acme Portal (sandbox)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 -apple-system, "Helvetica Neue", Arial, sans-serif; background: #f4f5f7; color: #1f2328; }
+  header { background: #24292f; color: #fff; padding: 12px 24px; display: flex; gap: 24px; align-items: center; }
+  header .brand { font-weight: 700; font-size: 18px; }
+  header a { color: #d0d7de; text-decoration: none; padding: 4px 8px; border-radius: 4px; }
+  header a.active { background: #444c56; color: #fff; }
+  main { display: grid; grid-template-columns: 240px 1fr; gap: 24px; padding: 24px; }
+  nav.side { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 12px; height: fit-content; }
+  nav.side button { display: block; width: 100%; text-align: left; margin: 4px 0; padding: 8px 10px; border: 0; background: none; border-radius: 6px; font: inherit; cursor: pointer; }
+  nav.side button:hover { background: #eaeef2; }
+  section.card { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 20px; margin-bottom: 20px; }
+  h2 { margin: 0 0 12px; font-size: 18px; }
+  label { display: block; margin: 10px 0 4px; font-weight: 600; }
+  input[type=text], input[type=email], input[type=password], select, textarea { width: 320px; padding: 7px 9px; border: 1px solid #afb8c1; border-radius: 6px; font: inherit; }
+  .btn { padding: 8px 16px; border-radius: 6px; border: 1px solid #1f883d; background: #1f883d; color: #fff; font: inherit; font-weight: 600; cursor: pointer; margin-right: 8px; }
+  .btn.secondary { background: #f6f8fa; color: #24292f; border-color: #afb8c1; }
+  .btn.danger { background: #cf222e; border-color: #cf222e; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .tile { width: 110px; height: 70px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; cursor: pointer; }
+  #status { position: fixed; bottom: 12px; right: 12px; background: #24292f; color: #fff; padding: 6px 12px; border-radius: 6px; font-size: 13px; }
+  .hidden { display: none; }
+  .spacer { height: 1100px; background: linear-gradient(#fff, #eef1f4); border-radius: 8px; border: 1px dashed #d0d7de; display: flex; align-items: center; justify-content: center; color: #8c959f; }
+  table { border-collapse: collapse; }
+  td, th { border: 1px solid #d0d7de; padding: 6px 12px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">Acme Portal</span>
+  <a href="#" id="nav-home" class="active">Home</a>
+  <a href="#" id="nav-reports">Reports</a>
+  <a href="#" id="nav-settings">Settings</a>
+  <a href="#" id="nav-help">Help</a>
+</header>
+<main>
+  <nav class="side">
+    <button id="side-dashboard">Dashboard</button>
+    <button id="side-inbox">Inbox</button>
+    <button id="side-projects">Projects</button>
+    <button id="side-billing">Billing</button>
+    <button id="side-team">Team</button>
+  </nav>
+  <div>
+    <section class="card" id="login-card">
+      <h2>Sign in</h2>
+      <label for="username">Username</label><input type="text" id="username" placeholder="Username">
+      <label for="password">Password</label><input type="password" id="password" placeholder="Password">
+      <div style="margin-top:14px"><button class="btn" id="signin">Sign in</button><button class="btn secondary" id="forgot">Forgot password?</button></div>
+      <p id="login-msg"></p>
+    </section>
+
+    <section class="card">
+      <h2>Quick actions</h2>
+      <div class="row">
+        <button class="btn" id="btn-save">Save</button>
+        <button class="btn secondary" id="btn-cancel">Cancel</button>
+        <button class="btn danger" id="btn-delete">Delete</button>
+        <button class="btn secondary" id="btn-export">Export CSV</button>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <div class="tile" style="background:#0969da" id="tile-blue">Blue</div>
+        <div class="tile" style="background:#bf8700" id="tile-yellow">Yellow</div>
+        <div class="tile" style="background:#8250df" id="tile-purple">Purple</div>
+        <div class="tile" style="background:#1a7f37" id="tile-green">Green</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Contact form</h2>
+      <label for="fullname">Full name</label><input type="text" id="fullname" placeholder="Full name">
+      <label for="email">Email</label><input type="email" id="email" placeholder="you@example.com">
+      <label for="country">Country</label>
+      <select id="country"><option value="">Select a country</option><option>Canada</option><option>France</option><option>Japan</option><option>Brazil</option><option>Kenya</option></select>
+      <label><input type="checkbox" id="newsletter"> Subscribe to newsletter</label>
+      <div style="margin-top:14px"><button class="btn" id="submit-contact">Submit</button></div>
+      <p id="contact-msg"></p>
+    </section>
+
+    <div class="spacer">scroll down</div>
+    <section class="card" id="bottom-card">
+      <h2>Danger zone</h2>
+      <p>Archive this workspace.</p>
+      <button class="btn danger" id="btn-archive">Archive workspace</button>
+    </section>
+  </div>
+</main>
+<div id="status">ready</div>
+<script>
+  window.__log = [];
+  function note(s) { window.__log.push(s); document.getElementById('status').textContent = s; }
+  document.querySelectorAll('button, a, .tile').forEach(el => el.addEventListener('click', e => { e.preventDefault(); note('clicked:' + el.id); }));
+  document.getElementById('signin').addEventListener('click', () => {
+    const ok = document.getElementById('username').value === 'demo_user' && document.getElementById('password').value === 'hunter2';
+    document.getElementById('login-msg').textContent = ok ? 'Welcome, demo_user!' : 'Invalid credentials';
+    if (ok) note('login:ok');
+  });
+  document.getElementById('submit-contact').addEventListener('click', () => {
+    document.getElementById('contact-msg').textContent = 'Thanks, ' + document.getElementById('fullname').value;
+    note('contact:submitted');
+  });
+</script>
+</body>
+</html>

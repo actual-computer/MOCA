@@ -1,0 +1,5 @@
+[project]
+name = "cua-eval"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = ["torch", "transformers>=5.8", "pillow", "numpy", "safetensors", "playwright", "datasets", "jinja2", "tokenizers", "huggingface_hub"]
