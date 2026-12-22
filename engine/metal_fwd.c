@@ -24,7 +24,7 @@ typedef struct {
 } mlayer;
 
 static struct {
-  int pmax, ok, ctx, XW, ck2, kdraft, ovf, tmax, gatef, munion, skip_conv, skip_gn; mlayer *L, M[2]; float *normf, *enorm, *hnorm, *fnorm;
+  int mhead1, pmax, ok, ctx, XW, ck2, kdraft, ovf, tmax, gatef, munion, skip_conv, skip_gn; mlayer *L, M[2]; float *normf, *enorm, *hnorm, *fnorm;
   float *x, *x2, *xf, *zx, *xbc, *dts, *ys, *logit, *wt, *r, *qv, *kk, *vv, *logits[2], *mlogits, *part, *mx, *mt, *mh;
   uint32_t *idx, *tok[4], *am, *mtok, *mdraft, *ovl, *mdraft2; double ovl_sum, ovl_n, ch_n, ch_ok; int chain;
   uint16_t *xh, *lat, *lat2, *hb, *sh, *ah;
@@ -233,10 +233,23 @@ static void mtp_rows_x(model *m, const float *hid, const float *hidnorm, const u
   nm5_mtl_rmsnorm_rows(hidnorm ? G.mt : hid, H, G.hnorm, G.xh + H, XW, H, T, m->eps, 0);
   gemv(m->mtp_eh, H, 2 * H, T, G.xh, XW, G.mx, H, 0);
   for (int i = 0; i < 2; i++) blk(m, &m->mtp[i], &G.M[i], G.mx, T, mpos, -1);
-  head(m, G.mx, G.fnorm, T, G.mlogits);
-  nm5_mtl_argmax(G.mlogits, draft, m->vocab, T);
+  if (G.mhead1) {   // prompt pass: only the last row's draft is used
+    head(m, G.mx + (size_t)(T - 1) * H, G.fnorm, 1, G.mlogits); nm5_mtl_argmax(G.mlogits, draft, m->vocab, 1);
+  } else { head(m, G.mx, G.fnorm, T, G.mlogits); nm5_mtl_argmax(G.mlogits, draft, m->vocab, T); }
 }
 static void mtp_rows(model *m, const float *hid, const uint32_t *tok, int T, int mpos) { mtp_rows_x(m, hid, G.normf, tok, T, mpos, G.mdraft); }
+// MTP over the prompt: pairs (h_t, tok_{t+1}) fill the MTP KV cache; returns the first draft (last row).
+// Prefill-size chunks (grouped experts), lm_head on the last row of each chunk only.
+static int mtp_prompt(model *m, const int *ids, const float *phid, int T, int y) {
+  int H = m->H, cs = T > TMAX ? G.pmax : TMAX, mpos = 0;
+  for (int c0 = 0; c0 < T; c0 += cs) {
+    int k = T - c0 < cs ? T - c0 : cs;
+    memcpy(G.mh, phid + (size_t)c0 * H, (size_t)k * H * 4);
+    for (int t = 0; t < k; t++) G.mtok[t] = c0 + t + 1 < T ? ids[c0 + t + 1] : y;
+    nm5_mtl_begin(); G.mhead1 = 1; mtp_rows(m, G.mh, G.mtok, k, mpos); G.mhead1 = 0; nm5_mtl_end(); mpos += k;
+  }
+  return (int)G.mdraft[0];
+}
 // NM5_CHAIN=1|2 (measurement): second MTP pass on the accept-path draft (row 1), hidden = MTP block output of
 // that row normed by norm_f (1) or by the MTP final_layernorm (2). Writes KV at mpos+2 (overwritten next step).
 static void mtp_chain(model *m, int mpos) {
@@ -346,13 +359,8 @@ static int decode_spec(model *m, state *s, const int *ids, const float *phid, in
                        void (*on_logits)(const float *, int, void *), void *ud) {
   int H = m->H, V = m->vocab, pos = s->pos, mpos = 0;
   // MTP over the prompt: pairs (h_t, tok_{t+1}), t < T (last pair uses the first sampled token)
-  for (int c0 = 0; c0 < T; c0 += TMAX) {
-    int k = T - c0 < TMAX ? T - c0 : TMAX;
-    memcpy(G.mh, phid + (size_t)c0 * H, (size_t)k * H * 4);
-    for (int t = 0; t < k; t++) G.mtok[t] = c0 + t + 1 < T ? ids[c0 + t + 1] : y;
-    nm5_mtl_begin(); mtp_rows(m, G.mh, G.mtok, k, mpos); nm5_mtl_end(); mpos += k;
-  }
-  int d = (int)G.mdraft[(T - 1) % TMAX], prev_c = -1;
+  mpos = T; int d0 = mtp_prompt(m, ids, phid, T, y);
+  int d = d0, prev_c = -1;
   // Step s+1 is encoded (assuming accept: pos+2, mamba buffers flipped) while step s runs; on reject it
   // is dropped and re-encoded. Execution never overlaps: s+1 is committed after s's tokens are read.
   #define ENC(P, MP) (nm5_mtl_begin(), nm5_mtl_embed(m->embed->data, m->embed->nbytes, G.tok[0], G.x, H, 2), \
@@ -408,18 +416,17 @@ static int decode_spec3(model *m, state *s, const int *ids, const float *phid, i
                         int *out, int ng, double *calls, double *acc,
                         void (*on_logits)(const float *, int, void *), void *ud) {
   int H = m->H, V = m->vocab, pos = s->pos, mpos = 0;
-  for (int c0 = 0; c0 < T; c0 += TMAX) {
-    int k = T - c0 < TMAX ? T - c0 : TMAX;
-    memcpy(G.mh, phid + (size_t)c0 * H, (size_t)k * H * 4);
-    for (int t = 0; t < k; t++) G.mtok[t] = c0 + t + 1 < T ? ids[c0 + t + 1] : y;
-    nm5_mtl_begin(); mtp_rows(m, G.mh, G.mtok, k, mpos); nm5_mtl_end(); mpos += k;
-  }
-  int d1 = (int)G.mdraft[(T - 1) % TMAX], d2 = -1, R = 2;   // R = rows of the current step
+  mpos = T; int d0 = mtp_prompt(m, ids, phid, T, y);
+  int d1 = d0, d2 = -1, R = 2;   // R = rows of the current step
   #define ENC3(P, MP, RR) (nm5_mtl_begin(), G.ck2 = (RR) == 3 ? 1 : -1, \
     nm5_mtl_embed(m->embed->data, m->embed->nbytes, G.tok[0], G.x, H, (RR)), layers(m, G.x, (RR), (P), 0), G.ck2 = -1, \
     head(m, G.x, G.normf, (RR), G.logits[0]), nm5_mtl_argmax(G.logits[0], G.am, V, (RR)), \
     mtp_rows(m, G.x, G.am, (RR), (MP)), mtp_chain_row(m, (RR) - 1, (MP)), nm5_mtl_close())
   G.tok[0][0] = y; G.tok[0][1] = d1;
+  // Fallback to plain greedy when drafts stop being accepted (repetitive/degenerate text: a verify step costs
+  // ~1.4-1.8x a greedy step). NM5_SPEC_FB=W (default 8): switch once the last W steps accepted <= W/8 drafts.
+  int fbw = getenv("NM5_SPEC_FB") ? atoi(getenv("NM5_SPEC_FB")) : 8, hist[64] = {0}, nstep = 0, wsum = 0;
+  if (fbw > 64) fbw = 64;
   void *h = ENC3(pos, mpos, R); nm5_mtl_submit(h);
   while (1) {
     void *hn = NULL;   // next step encoded assuming every draft is accepted (then it has 2 drafts)
@@ -438,6 +445,15 @@ static int decode_spec3(model *m, state *s, const int *ids, const float *phid, i
     if (!hn) adv_mamba(m, a);
     else if (!full) adv_mamba(m, a + 3 - (R - 1));   // undo the assumed advance, apply the real one
     if (stop) { if (hn) nm5_mtl_drop(hn); break; }
+    if (fbw > 0) {
+      wsum += a - hist[nstep % fbw]; hist[nstep % fbw] = a; nstep++;
+      if (nstep >= fbw && wsum * 8 <= fbw) {   // collapse: finish with pipelined greedy (no re-entry)
+        if (hn) nm5_mtl_drop(hn);
+        if (getenv("NM5_DBG")) fprintf(stderr, "metal: spec acceptance collapsed after %d steps, greedy fallback\n", nstep);
+        s->pos = pos;
+        return decode_greedy(m, s, y, n, eos, out, ng, calls, on_logits, ud);
+      }
+    }
     G.tok[0][0] = y; G.tok[0][1] = d1; G.tok[0][2] = d2 >= 0 ? d2 : 0;
     int Rn = full ? 3 : 2;
     if (full && hn) h = hn;
