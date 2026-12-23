@@ -1,0 +1,49 @@
+{
+ "task": {
+  "id": 6,
+  "task": "In the contact form, set the email to ada@example.com.",
+  "check": "value",
+  "sel": "#email",
+  "want": "ada@example.com"
+ },
+ "success": true,
+ "n_steps": 2,
+ "wall_s": 20.9,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task06_step0.png",
+   "model_output": "click(x=362, y=960)<|im_end|>",
+   "action": [
+    "click",
+    362.0,
+    960.0
+   ],
+   "img_prep_s": 0.00329,
+   "tok_s": 0.000236,
+   "vision_s": 0.654,
+   "e2e_s": 1.973,
+   "lm_wall_s": 3.64,
+   "prompt_tokens": 1150,
+   "gen_tokens": 14,
+   "success_after": false
+  },
+  {
+   "step": 1,
+   "screenshot": "task06_step1.png",
+   "model_output": "write(\"ada@example.com\")<|im_end|>",
+   "action": [
+    "write",
+    "ada@example.com"
+   ],
+   "img_prep_s": 0.003278,
+   "tok_s": 0.000157,
+   "vision_s": 0.694,
+   "e2e_s": 2.676,
+   "lm_wall_s": 4.28,
+   "prompt_tokens": 1168,
+   "gen_tokens": 7,
+   "success_after": true
+  }
+ ]
+}

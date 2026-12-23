@@ -1,0 +1,53 @@
+{
+ "eval_prompts": {
+  "chat_text": {
+   "n": 8,
+   "mismatches": 0,
+   "first_bad": []
+  },
+  "ids_vs_gate": {
+   "n": 8,
+   "mismatches": 0,
+   "first_bad": []
+  }
+ },
+ "screenspot_prompts": {
+  "chat_text": {
+   "n": 4734,
+   "mismatches": 0,
+   "first_bad": []
+  },
+  "ids": {
+   "n": 4734,
+   "mismatches": 0,
+   "first_bad": []
+  },
+  "n_tokens": 14203872,
+  "toks_encode_ms": 96.097,
+  "hf_encode_ms": 4282.711417006794,
+  "jinja_render_ms": 675.6170419976115
+ },
+ "corpus": {
+  "docs": 1353,
+  "bytes": 9885323,
+  "ids": {
+   "n": 1353,
+   "mismatches": 0,
+   "first_bad": []
+  },
+  "toks_encode_ms": 39.51,
+  "hf_encode_ms": 1382.3936250410043,
+  "toks_MBps": 250.19800050620097,
+  "hf_MBps": 7.150874266876616,
+  "decode": {
+   "n": 1353,
+   "mismatches": 0,
+   "first_bad": []
+  },
+  "stream_decode": {
+   "n": 1353,
+   "mismatches": 0,
+   "first_bad": []
+  }
+ }
+}

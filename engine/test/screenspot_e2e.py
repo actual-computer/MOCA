@@ -13,15 +13,28 @@ from ground import PROMPT, parse_point, score_item
 ap = argparse.ArgumentParser()
 ap.add_argument("--set", default="v2"); ap.add_argument("--max-new", type=int, default=1024)
 ap.add_argument("--spec", action="store_true"); ap.add_argument("--limit", type=int, default=0)
+ap.add_argument("--native", action="store_true", help="m5 --image <png> --prompt <text>: toks tokenizer/template/image prep in the engine")
 a = ap.parse_args()
 items = json.load(open(ROOT / f"cua-eval/out/subset_{a.set}.json"))[: a.limit or None]
-out = ROOT / f"engine/test/results/ss_{a.set}_e2e{'_spec' if a.spec else ''}.jsonl"
+out = ROOT / f"engine/test/results/ss_{a.set}_e2e{'_spec' if a.spec else ''}{'_native' if a.native else ''}.jsonl"
 done = {json.loads(l)["id"] for l in open(out)} if out.exists() else set()
 tmp = ROOT / "engine/test/results/tmp"; tmp.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, NM5_BACKEND="metal", NM5_METALLIB=os.environ.get("M5_METALLIB", str(ROOT / "metal/build/nm5.metallib")))
 for i, it in enumerate(items):
     if it["id"] in done: continue
     img = Image.open(it["img"]); W, H = img.size
+    if a.native:   # no Python preprocessing/tokenization: PNG + prompt text straight into m5
+        from common import run_native
+        with gpu_lock(f"T e2e native screenspot {it['id']}") as waited:
+            t0 = time.time(); ans, gen, bench = run_native(it["img"], PROMPT.format(instr=it["instr"]), n_new=a.max_new, spec=a.spec); wall = time.time() - t0
+        pt = parse_point(ans)
+        rec = dict(id=it["id"], stratum=it["stratum"], W=W, H=H, resized=bench["img_hw"], image_tokens=bench["image_tokens"], prompt_tokens=bench["prompt_tokens"],
+                   gen_tokens=len(gen), answer=ans, point=pt, **score_item(it, pt, W, H), proc_wall_s=wall, gpu_wait_s=waited,
+                   **{k: bench[k] for k in ("tok_s", "img_prep_s", "vision_s", "prefill_s", "prefill_tok_s", "decode_tok_s", "gen_s", "e2e_s", "draft_accepted", "load_s")})
+        with open(out, "a") as f: f.write(json.dumps(rec) + "\n")
+        print(f"[{i+1}/{len(items)}] {it['id']} hit={rec['hit_norm1000']} prep={bench['img_prep_s']*1e3:.1f}ms tok={bench['tok_s']*1e3:.2f}ms "
+              f"vis={bench['vision_s']:.2f}s prefill={bench['prefill_s']:.2f}s gen={len(gen)} e2e={bench['e2e_s']:.2f}s", flush=True)
+        continue
     pix, ntok = preprocess(img)
     text = chat_prompt([{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": PROMPT.format(instr=it["instr"])}]}])
     ids = encode_with_image(text, ntok)

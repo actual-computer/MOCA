@@ -107,6 +107,7 @@ void lm_head(model *m, const float *hid, int T, float *logits);  // applies norm
 void mtp_step(model *m, state *s, const float *hid, int tok, float *hid_out, float *logits);
 // vision: pixels [3,Hp,Wp] float in [0,1] -> out[(Hp/32)*(Wp/32) * H]
 int vision_encode(model *m, const float *pix, int Hp, int Wp, float *out);
+int vision_encode_ex(model *m, const float *pix, int Hp, int Wp, int prenorm, float *out);
 
 // ---------------- ops ----------------
 gemm_fn kernel_for(const tensor *W);

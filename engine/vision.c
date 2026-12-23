@@ -122,7 +122,10 @@ static void bilinear(const float *in, int ih, int iw, int C, float *out, int oh,
   }
 }
 
-int vision_encode(model *m, const float *pix, int Hp, int Wp, float *out) {
+int vision_encode(model *m, const float *pix, int Hp, int Wp, float *out) { return vision_encode_ex(m, pix, Hp, Wp, 0, out); }
+
+// prenorm=1: pix is already normalized ((x/255 - mean) / std, CHW, e.g. from libtoks_img), so only patchify here.
+int vision_encode_ex(model *m, const float *pix, int Hp, int Wp, int prenorm, float *out) {
   if (!m->has_vision) return -1;
   int P = m->v_patch, C = m->v_hidden, NHd = m->v_heads, hd = C / NHd, rows = Hp / P, cols = Wp / P;
   if (rows % 2 || cols % 2 || rows * P != Hp || cols * P != Wp) return -2;
@@ -136,7 +139,7 @@ int vision_encode(model *m, const float *pix, int Hp, int Wp, float *out) {
         for (int py = 0; py < P; py++)
           for (int px = 0; px < P; px++) {
             float v = pix[((size_t)ch * Hp + r * P + py) * Wp + c * P + px];
-            pp[(ch * P + py) * P + px] = (v - m->norm_mean[ch]) / m->norm_std[ch];
+            pp[(ch * P + py) * P + px] = prenorm ? v : (v - m->norm_mean[ch]) / m->norm_std[ch];
           }
     }
 #ifdef HAVE_METAL

@@ -1,0 +1,31 @@
+{
+ "task": {
+  "id": 3,
+  "task": "Open the Reports page from the top navigation bar.",
+  "check": "log",
+  "want": "clicked:nav-reports"
+ },
+ "success": true,
+ "n_steps": 1,
+ "wall_s": 11.8,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task03_step0.png",
+   "model_output": "click(208, 32)<|im_end|>",
+   "action": [
+    "click",
+    208.0,
+    32.0
+   ],
+   "img_prep_s": 0.003336,
+   "tok_s": 0.000224,
+   "vision_s": 0.696,
+   "e2e_s": 2.667,
+   "lm_wall_s": 5.21,
+   "prompt_tokens": 1147,
+   "gen_tokens": 11,
+   "success_after": true
+  }
+ ]
+}

@@ -1,0 +1,31 @@
+{
+ "task": {
+  "id": 1,
+  "task": "Click the Save button.",
+  "check": "log",
+  "want": "clicked:btn-save"
+ },
+ "success": true,
+ "n_steps": 1,
+ "wall_s": 10.4,
+ "steps": [
+  {
+   "step": 0,
+   "screenshot": "task01_step0.png",
+   "model_output": "click(274, 568)<|im_end|>",
+   "action": [
+    "click",
+    274.0,
+    568.0
+   ],
+   "img_prep_s": 0.003293,
+   "tok_s": 0.000149,
+   "vision_s": 0.698,
+   "e2e_s": 2.631,
+   "lm_wall_s": 3.66,
+   "prompt_tokens": 1142,
+   "gen_tokens": 12,
+   "success_after": true
+  }
+ ]
+}

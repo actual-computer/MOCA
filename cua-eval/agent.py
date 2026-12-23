@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from common import CUA, chat_prompt, decode, encode_with_image, gpu_lock, preprocess, run_m5vl
+from common import CUA, chat_prompt, decode, encode_with_image, gpu_lock, preprocess, run_m5vl, run_native
 
 VW, VH = 1280, 800
 SYSTEM = (
@@ -90,7 +90,7 @@ def serve(port):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--vision", default="ref", choices=["ref", "engine"])
+    ap.add_argument("--vision", default="ref", choices=["ref", "engine", "native"])   # native: PNG + prompt text straight into m5 (toks), no Python in the step
     ap.add_argument("--tasks", default="")
     ap.add_argument("--max-steps", type=int, default=8)
     ap.add_argument("--port", type=int, default=8765)
@@ -101,7 +101,7 @@ def main():
     rv = None
     if a.vision == "ref":
         from ref_vision import RefVision
-    else:
+    elif a.vision == "engine":
         from ground import engine_vision
     srv = serve(a.port)
     results = []
@@ -113,23 +113,31 @@ def main():
             hist, steps, ok, t0 = [], [], False, time.time()
             for s in range(a.max_steps):
                 shot = tdir / f"task{t['id']:02d}_step{s}.png"; page.screenshot(path=str(shot))
-                pix, ntok = preprocess(Image.open(shot))
                 user = f"Task: {t['task']}\n"
                 if hist: user += "Previous actions:\n" + "\n".join(f"{i+1}. {h}" for i, h in enumerate(hist)) + "\n"
                 user += "Next action:"
-                text = chat_prompt([{"role": "system", "content": SYSTEM},
-                                    {"role": "user", "content": [{"type": "image"}, {"type": "text", "text": user}]}])
-                ids = encode_with_image(text, ntok)
-                vs = None
-                if a.vision == "engine": emb, vs = engine_vision(pix)
-                with gpu_lock(f"cua-eval live task{t['id']} step{s}"):
-                    if a.vision == "ref":
-                        if rv is None: rv = RefVision("mps")
-                        tv = time.time(); emb = rv.embed(pix); vs = time.time() - tv
-                    gen, bench = run_m5vl(ids, emb, n_new=48)
-                out = decode(gen); act = parse_action(out)
-                rec = dict(step=s, screenshot=shot.name, model_output=out, action=act, vision_s=vs,
-                           lm_wall_s=round(bench["wall_s"], 2), prompt_tokens=len(ids), gen_tokens=bench.get("gen_tokens"))
+                if a.vision == "native":
+                    with gpu_lock(f"cua-eval live native task{t['id']} step{s}"):
+                        out, gen, bench = run_native(shot, user, system=SYSTEM, n_new=48, spec=False)
+                    act = parse_action(out)
+                    rec = dict(step=s, screenshot=shot.name, model_output=out, action=act, img_prep_s=bench["img_prep_s"], tok_s=bench["tok_s"],
+                               vision_s=bench["vision_s"], e2e_s=bench["e2e_s"], lm_wall_s=round(bench["wall_s"], 2),
+                               prompt_tokens=bench["prompt_tokens"], gen_tokens=len(gen))
+                else:
+                    pix, ntok = preprocess(Image.open(shot))
+                    text = chat_prompt([{"role": "system", "content": SYSTEM},
+                                        {"role": "user", "content": [{"type": "image"}, {"type": "text", "text": user}]}])
+                    ids = encode_with_image(text, ntok)
+                    vs = None
+                    if a.vision == "engine": emb, vs = engine_vision(pix)
+                    with gpu_lock(f"cua-eval live task{t['id']} step{s}"):
+                        if a.vision == "ref":
+                            if rv is None: rv = RefVision("mps")
+                            tv = time.time(); emb = rv.embed(pix); vs = time.time() - tv
+                        gen, bench = run_m5vl(ids, emb, n_new=48)
+                    out = decode(gen); act = parse_action(out)
+                    rec = dict(step=s, screenshot=shot.name, model_output=out, action=act, vision_s=vs,
+                               lm_wall_s=round(bench["wall_s"], 2), prompt_tokens=len(ids), gen_tokens=bench.get("gen_tokens"))
                 if act is None: rec["error"] = "unparseable"; steps.append(rec); hist.append("(invalid output)"); continue
                 if act[0] == "done":
                     steps.append(rec); break

@@ -1,0 +1,2297 @@
+{
+ "n": 122,
+ "all_same_geometry": true,
+ "n_bit_exact": 2,
+ "n_raw_bit_exact": 2,
+ "worst_raw_max_abs": 4.76837158203125e-07,
+ "min_raw_exact_frac": 0.3855103325344706,
+ "worst_max_abs": 1.9073486328125e-06,
+ "worst_rel_l2": 1.7033192989401869e-07,
+ "n_resized": 120,
+ "latency": [
+  {
+   "img": "out/app_1280.png",
+   "src_wh": [
+    1280,
+    800
+   ],
+   "toks_ms": 3.242,
+   "python_ms": 7.90616701124236
+  },
+  {
+   "img": "out/app_2304x1440.png",
+   "src_wh": [
+    2304,
+    1440
+   ],
+   "toks_ms": 10.264,
+   "python_ms": 23.719958029687405
+  },
+  {
+   "img": "data/screenspot-pro/images/photoshop_windows/screenshot_2024-12-05_10-57-15.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "toks_ms": 19.455,
+   "python_ms": 25.886624993290752
+  },
+  {
+   "img": "data/screenspot-pro/images/premiere_windows/screenshot_2024-12-07_22-40-27.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "toks_ms": 20.693,
+   "python_ms": 26.72562497900799
+  }
+ ],
+ "rows": [
+  {
+   "raw_exact_frac": 1.0,
+   "raw_max_abs": 0.0,
+   "img": "out/app_1280.png",
+   "src_wh": [
+    1280,
+    800
+   ],
+   "hw": [
+    800,
+    1280
+   ],
+   "tokens": 1000,
+   "same_geometry": true,
+   "exact_frac": 1.0,
+   "max_abs": 0.0,
+   "rel_l2": 0.0
+  },
+  {
+   "raw_exact_frac": 1.0,
+   "raw_max_abs": 0.0,
+   "img": "out/app_2304x1440.png",
+   "src_wh": [
+    2304,
+    1440
+   ],
+   "hw": [
+    1440,
+    2304
+   ],
+   "tokens": 3240,
+   "same_geometry": true,
+   "exact_frac": 1.0,
+   "max_abs": 0.0,
+   "rel_l2": 0.0
+  },
+  {
+   "raw_exact_frac": 0.5482238812544045,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/photoshop_windows/screenshot_2024-12-05_10-57-15.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7196499751459781,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 7.606434593299127e-08
+  },
+  {
+   "raw_exact_frac": 0.571475959239404,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/premiere_windows/screenshot_2024-12-07_22-40-27.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.8377132648117387,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 9.112407184375115e-08
+  },
+  {
+   "raw_exact_frac": 0.6452677408854167,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/mobile_c9c47c96-1b18-45dd-8e88-f0b48c54617d.png",
+   "src_wh": [
+    1170,
+    2532
+   ],
+   "hw": [
+    2560,
+    1184
+   ],
+   "tokens": 2960,
+   "same_geometry": true,
+   "exact_frac": 0.666711865674268,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.2933685411553597e-07
+  },
+  {
+   "raw_exact_frac": 0.5309862209616933,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/common_windows/screenshot_2024-12-10_12-28-42.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7384577253536192,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 8.489940483968894e-08
+  },
+  {
+   "raw_exact_frac": 0.5716264794435216,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/vivado_windows/screenshot_2024-12-10_00-02-57.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6892433208748616,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.3410631538590678e-07
+  },
+  {
+   "raw_exact_frac": 0.8085622617102397,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/stata_windows/screenshot_2024-12-05_21-06-12.png",
+   "src_wh": [
+    2160,
+    1440
+   ],
+   "hw": [
+    1440,
+    2176
+   ],
+   "tokens": 3060,
+   "same_geometry": true,
+   "exact_frac": 0.8189569078499456,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0593070243203329e-07
+  },
+  {
+   "raw_exact_frac": 0.6016781416476408,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/ppt_windows/screenshot_2024-10-25_15-34-08.png",
+   "src_wh": [
+    2880,
+    1800
+   ],
+   "hw": [
+    1440,
+    2336
+   ],
+   "tokens": 3285,
+   "same_geometry": true,
+   "exact_frac": 0.604699093892694,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.5866741875925072e-07
+  },
+  {
+   "raw_exact_frac": 0.5537164431377731,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/excel_mac/screenshot_2024-12-03_21-39-06.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.5870005796650055,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4184485053192475e-07
+  },
+  {
+   "raw_exact_frac": 0.5810697579089507,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/solidworks_windows/screenshot_2024-12-01_21-18-30.png",
+   "src_wh": [
+    3840,
+    1080
+   ],
+   "hw": [
+    960,
+    3456
+   ],
+   "tokens": 3240,
+   "same_geometry": true,
+   "exact_frac": 0.6067237131880144,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4510892754060478e-07
+  },
+  {
+   "raw_exact_frac": 0.6192081673776805,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/matlab_mac/screenshot_2024-12-01_16-35-38.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6634048712309977,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4301483020062733e-07
+  },
+  {
+   "raw_exact_frac": 0.551791927791201,
+   "raw_max_abs": 2.980232238769531e-07,
+   "img": "data/screenspot-pro/images/blender_windows/screenshot_2024-12-02_16-13-11.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7279353701047016,
+   "max_abs": 1.1920928955078125e-06,
+   "rel_l2": 7.862927020596544e-08
+  },
+  {
+   "raw_exact_frac": 0.5934138611509614,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/vivado_windows/screenshot_2024-12-09_23-44-00.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6175998329432195,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4444536589053314e-07
+  },
+  {
+   "raw_exact_frac": 0.6507929298172758,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_7fa2512c-eaa9-4195-a8a3-a1ad5d359ff1.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6793122317967885,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.2958719253219897e-07
+  },
+  {
+   "raw_exact_frac": 0.7881981677219498,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/eviews_windows/screenshot_2024-12-05_21-41-28.png",
+   "src_wh": [
+    2160,
+    1440
+   ],
+   "hw": [
+    1440,
+    2176
+   ],
+   "tokens": 3060,
+   "same_geometry": true,
+   "exact_frac": 0.9096662666802833,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 6.279009312493145e-08
+  },
+  {
+   "raw_exact_frac": 0.8190415326286765,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_7ywy7e.png",
+   "src_wh": [
+    1920,
+    1080
+   ],
+   "hw": [
+    1088,
+    1920
+   ],
+   "tokens": 2040,
+   "same_geometry": true,
+   "exact_frac": 0.8308596941380719,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 9.948581691787695e-08
+  },
+  {
+   "raw_exact_frac": 0.7874214920343138,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_bd6711e1-ddc1-4873-8cf1-19654285f4ea.png",
+   "src_wh": [
+    960,
+    540
+   ],
+   "hw": [
+    544,
+    960
+   ],
+   "tokens": 510,
+   "same_geometry": true,
+   "exact_frac": 0.8097413705065359,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 9.107581888656568e-08
+  },
+  {
+   "raw_exact_frac": 0.6273186639908257,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/common_windows/screenshot_2024-11-06_19-29-36.png",
+   "src_wh": [
+    5120,
+    1440
+   ],
+   "hw": [
+    960,
+    3488
+   ],
+   "tokens": 3270,
+   "same_geometry": true,
+   "exact_frac": 0.8163658336518859,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 5.688785975621613e-08
+  },
+  {
+   "raw_exact_frac": 0.6499083391518217,
+   "raw_max_abs": 2.980232238769531e-07,
+   "img": "data/screenspot-pro/images/vscode_mac/screenshot_2024-10-23_19-14-18.png",
+   "src_wh": [
+    2560,
+    1664
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.8127897449929549,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 5.008254433391812e-08
+  },
+  {
+   "raw_exact_frac": 0.7535641339869281,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_a5axk7.png",
+   "src_wh": [
+    1920,
+    1080
+   ],
+   "hw": [
+    1088,
+    1920
+   ],
+   "tokens": 2040,
+   "same_geometry": true,
+   "exact_frac": 0.7826301125919117,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 9.640037745839436e-08
+  },
+  {
+   "raw_exact_frac": 0.5680787841034934,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/fruitloops_windows/screenshot_2024-10-29_13-02-24.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6636500687418202,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 8.50774029004242e-08
+  },
+  {
+   "raw_exact_frac": 0.7840871374591504,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_daa34642-1973-424e-a752-3b309fa6512b.png",
+   "src_wh": [
+    960,
+    540
+   ],
+   "hw": [
+    544,
+    960
+   ],
+   "tokens": 510,
+   "same_geometry": true,
+   "exact_frac": 0.8343201082516339,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 6.879326974740252e-08
+  },
+  {
+   "raw_exact_frac": 0.800790185866013,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_61beef4d-1a93-47b3-8aff-ba0f7774cb43.png",
+   "src_wh": [
+    960,
+    540
+   ],
+   "hw": [
+    544,
+    960
+   ],
+   "tokens": 510,
+   "same_geometry": true,
+   "exact_frac": 0.8097203073937909,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0395726235401526e-07
+  },
+  {
+   "raw_exact_frac": 0.5838583863811728,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/inventor_windows/screenshot_2024-11-20_14-32-05.png",
+   "src_wh": [
+    3840,
+    1080
+   ],
+   "hw": [
+    960,
+    3456
+   ],
+   "tokens": 3240,
+   "same_geometry": true,
+   "exact_frac": 0.5952483000578703,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.6018162796171964e-07
+  },
+  {
+   "raw_exact_frac": 0.5811859005272634,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/solidworks_windows/screenshot_2024-12-01_15-28-42.png",
+   "src_wh": [
+    3840,
+    1080
+   ],
+   "hw": [
+    960,
+    3456
+   ],
+   "tokens": 3240,
+   "same_geometry": true,
+   "exact_frac": 0.6105518984696502,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4290044703102467e-07
+  },
+  {
+   "raw_exact_frac": 0.6373039206433102,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/word_mac/screenshot_2024-10-23_21-28-56.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.727437601461039,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.0594121846452254e-07
+  },
+  {
+   "raw_exact_frac": 0.6056633153063022,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_dyxzuj.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.643608564098208,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.3959767386495514e-07
+  },
+  {
+   "raw_exact_frac": 0.6118352335648847,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/matlab_mac/screenshot_2024-12-01_16-25-20.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6786313023822108,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.3970038992283662e-07
+  },
+  {
+   "raw_exact_frac": 0.587016801633444,
+   "raw_max_abs": 4.76837158203125e-07,
+   "img": "data/screenspot-pro/images/pycharm_mac/screenshot_2024-10-23_16-27-21.png",
+   "src_wh": [
+    5120,
+    2880
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6833282996073694,
+   "max_abs": 1.9073486328125e-06,
+   "rel_l2": 1.270080218773728e-07
+  },
+  {
+   "raw_exact_frac": 0.5714385995545153,
+   "raw_max_abs": 2.980232238769531e-07,
+   "img": "data/screenspot-pro/images/fruitloops_windows/screenshot_2024-11-03_18-23-47.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6565796500616632,
+   "max_abs": 1.1920928955078125e-06,
+   "rel_l2": 8.719610633534103e-08
+  },
+  {
+   "raw_exact_frac": 0.5327570700254203,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/blender_windows/screenshot_2024-11-27_16-47-00.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6493765061851908,
+   "max_abs": 1.3113021850585938e-06,
+   "rel_l2": 7.263957257919174e-08
+  },
+  {
+   "raw_exact_frac": 0.5677020411758784,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/word_mac/screenshot_2024-10-23_20-56-24.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6144198355544649,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.3365628603878577e-07
+  },
+  {
+   "raw_exact_frac": 0.5817129629629629,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/solidworks_windows/screenshot_2024-12-01_21-20-11.png",
+   "src_wh": [
+    3840,
+    1080
+   ],
+   "hw": [
+    960,
+    3456
+   ],
+   "tokens": 3240,
+   "same_geometry": true,
+   "exact_frac": 0.6083352422518004,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4471760323431226e-07
+  },
+  {
+   "raw_exact_frac": 0.5732306846496527,
+   "raw_max_abs": 4.172325134277344e-07,
+   "img": "data/screenspot-pro/images/pycharm_mac/screenshot_2024-11-04_15-35-18.png",
+   "src_wh": [
+    5120,
+    2880
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7265212077167019,
+   "max_abs": 1.6689300537109375e-06,
+   "rel_l2": 1.0956760121416664e-07
+  },
+  {
+   "raw_exact_frac": 0.6175785771122685,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/vmware_mac/screenshot_2024-11-28_18-52-10.png",
+   "src_wh": [
+    3456,
+    2234
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.6328428701502113,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.2440585805961746e-07
+  },
+  {
+   "raw_exact_frac": 0.5565668887798249,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/common_windows/screenshot_2024-12-10_12-33-51.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7565489561310782,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 7.741436292008075e-08
+  },
+  {
+   "raw_exact_frac": 0.786352379493464,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_21d4f79d-2603-4f10-a535-9401ee47cb94.png",
+   "src_wh": [
+    960,
+    540
+   ],
+   "hw": [
+    544,
+    960
+   ],
+   "tokens": 510,
+   "same_geometry": true,
+   "exact_frac": 0.8184621374591503,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0112240289572583e-07
+  },
+  {
+   "raw_exact_frac": 0.637347179225813,
+   "raw_max_abs": 4.76837158203125e-07,
+   "img": "data/screenspot-pro/images/word_mac/screenshot_2024-10-23_20-22-32.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7220354893410853,
+   "max_abs": 1.6689300537109375e-06,
+   "rel_l2": 1.1793706278240279e-07
+  },
+  {
+   "raw_exact_frac": 0.6335081908079955,
+   "raw_max_abs": 4.172325134277344e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/mobile_4e55ce53-bc82-44c3-a81a-8282f55ec4c9.png",
+   "src_wh": [
+    1170,
+    2532
+   ],
+   "hw": [
+    2560,
+    1184
+   ],
+   "tokens": 2960,
+   "same_geometry": true,
+   "exact_frac": 0.6528396194045608,
+   "max_abs": 1.6689300537109375e-06,
+   "rel_l2": 1.436760896922351e-07
+  },
+  {
+   "raw_exact_frac": 0.5827442548428362,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_b34a8be5-2b1f-40fa-b348-41aac2bfb952.png",
+   "src_wh": [
+    1202,
+    935
+   ],
+   "hw": [
+    960,
+    1216
+   ],
+   "tokens": 1140,
+   "same_geometry": true,
+   "exact_frac": 0.6741602133589182,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.0059401489570519e-07
+  },
+  {
+   "raw_exact_frac": 0.6000649059804668,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/ppt_windows/screenshot_2024-10-25_10-53-24.png",
+   "src_wh": [
+    2880,
+    1800
+   ],
+   "hw": [
+    1440,
+    2336
+   ],
+   "tokens": 3285,
+   "same_geometry": true,
+   "exact_frac": 0.6048069071854388,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.566322538337772e-07
+  },
+  {
+   "raw_exact_frac": 0.8192118566176471,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/mobile_06d5a5b9-8dda-439a-84a5-7af28ab2dab8.png",
+   "src_wh": [
+    1080,
+    2400
+   ],
+   "hw": [
+    2400,
+    1088
+   ],
+   "tokens": 2550,
+   "same_geometry": true,
+   "exact_frac": 0.832520041870915,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.0335017464058183e-07
+  },
+  {
+   "raw_exact_frac": 0.5980305350536091,
+   "raw_max_abs": 2.980232238769531e-07,
+   "img": "data/screenspot-pro/images/unreal_engine_windows/screenshot_2024-12-16_00-03-28.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.8105921981966677,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 5.053230367479955e-08
+  },
+  {
+   "raw_exact_frac": 0.6041711877893519,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/inventor_windows/screenshot_2024-11-23_11-44-27.png",
+   "src_wh": [
+    3840,
+    1080
+   ],
+   "hw": [
+    960,
+    3456
+   ],
+   "tokens": 3240,
+   "same_geometry": true,
+   "exact_frac": 0.6194734800990226,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.56511461568698e-07
+  },
+  {
+   "raw_exact_frac": 0.6501446169547604,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/common_mac/screenshot_2024-10-23_15-12-22.png",
+   "src_wh": [
+    3456,
+    2234
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.6619280386662137,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.2141819638600282e-07
+  },
+  {
+   "raw_exact_frac": 0.6312300904689093,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/illustrator_windows/screenshot_2024-11-29_17-34-23.png",
+   "src_wh": [
+    5120,
+    1440
+   ],
+   "hw": [
+    960,
+    3488
+   ],
+   "tokens": 3270,
+   "same_geometry": true,
+   "exact_frac": 0.6551101793450561,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.1634167407237328e-07
+  },
+  {
+   "raw_exact_frac": 0.8275716145833333,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_25eca08c-57eb-45b0-8c0b-79ccec8400ff.png",
+   "src_wh": [
+    960,
+    540
+   ],
+   "hw": [
+    544,
+    960
+   ],
+   "tokens": 510,
+   "same_geometry": true,
+   "exact_frac": 0.8373889399509804,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0311836717846745e-07
+  },
+  {
+   "raw_exact_frac": 0.5654630162715192,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/android_studio_mac/screenshot_2024-11-28_16-09-39.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6411012376673714,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.2668603233123577e-07
+  },
+  {
+   "raw_exact_frac": 0.5906903023528666,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/common_linux/Screenshot from 2024-12-06 23-46-48.png",
+   "src_wh": [
+    3456,
+    2160
+   ],
+   "hw": [
+    1440,
+    2336
+   ],
+   "tokens": 3285,
+   "same_geometry": true,
+   "exact_frac": 0.7114128496004566,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 7.989562789134652e-08
+  },
+  {
+   "raw_exact_frac": 0.6036007400488124,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/common_mac/screenshot_2024-10-23_10-56-39.png",
+   "src_wh": [
+    3456,
+    2234
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.6578835995684883,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.2627221224192908e-07
+  },
+  {
+   "raw_exact_frac": 0.6418876590342797,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_8d623438-5ac7-44f8-ab67-e07309a92f4a.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6520535242373905,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4946301973850495e-07
+  },
+  {
+   "raw_exact_frac": 0.6380899487503775,
+   "raw_max_abs": 4.76837158203125e-07,
+   "img": "data/screenspot-pro/images/word_mac/screenshot_2024-10-23_19-54-30.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7271914208006142,
+   "max_abs": 1.6689300537109375e-06,
+   "rel_l2": 1.1670479693748348e-07
+  },
+  {
+   "raw_exact_frac": 0.5731926367600423,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/pycharm_mac/screenshot_2024-11-05_15-50-58.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.797335507273734,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 9.368731923586893e-08
+  },
+  {
+   "raw_exact_frac": 0.7916698580473857,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_ac6779f8-a188-4633-bfcc-ab05ada6848c.png",
+   "src_wh": [
+    960,
+    540
+   ],
+   "hw": [
+    544,
+    960
+   ],
+   "tokens": 510,
+   "same_geometry": true,
+   "exact_frac": 0.827765012254902,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 9.942895218273406e-08
+  },
+  {
+   "raw_exact_frac": 0.8189229728349673,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_79eaf625-93f5-42a4-977e-71aba5418ff4.png",
+   "src_wh": [
+    960,
+    540
+   ],
+   "hw": [
+    544,
+    960
+   ],
+   "tokens": 510,
+   "same_geometry": true,
+   "exact_frac": 0.8293894250408497,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0345319623183968e-07
+  },
+  {
+   "raw_exact_frac": 0.5927003894845465,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/fruitloops_windows/screenshot_2024-11-18_13-00-13.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7060453475787778,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 6.918588013604676e-08
+  },
+  {
+   "raw_exact_frac": 0.6002539278792912,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/vivado_windows/screenshot_2024-12-09_23-51-41.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6249645082993557,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4532915315612627e-07
+  },
+  {
+   "raw_exact_frac": 0.8076262297453703,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/stata_windows/screenshot_2024-12-05_21-16-27.png",
+   "src_wh": [
+    2160,
+    1440
+   ],
+   "hw": [
+    1440,
+    2176
+   ],
+   "tokens": 3060,
+   "same_geometry": true,
+   "exact_frac": 0.8182509744349129,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0702663644224231e-07
+  },
+  {
+   "raw_exact_frac": 0.5980627298959919,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_odcu20.png",
+   "src_wh": [
+    2880,
+    1800
+   ],
+   "hw": [
+    1440,
+    2336
+   ],
+   "tokens": 3285,
+   "same_geometry": true,
+   "exact_frac": 0.6071905917047185,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.7033192989401869e-07
+  },
+  {
+   "raw_exact_frac": 0.5542761502063828,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/excel_mac/screenshot_2024-12-03_21-33-16.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.5794184316168328,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4248621482693125e-07
+  },
+  {
+   "raw_exact_frac": 0.6105926307824927,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/word_mac/screenshot_2024-10-23_20-44-37.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6778752603380147,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.230927750839328e-07
+  },
+  {
+   "raw_exact_frac": 0.7865602447576253,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/eviews_windows/screenshot_2024-12-05_22-02-02.png",
+   "src_wh": [
+    2160,
+    1440
+   ],
+   "hw": [
+    1440,
+    2176
+   ],
+   "tokens": 3060,
+   "same_geometry": true,
+   "exact_frac": 0.9023646003540305,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 6.522906659256478e-08
+  },
+  {
+   "raw_exact_frac": 0.622247967633142,
+   "raw_max_abs": 4.76837158203125e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_3ff7abbd-cbd0-4396-ae77-94e34376edb5.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6433765407920568,
+   "max_abs": 1.9073486328125e-06,
+   "rel_l2": 1.288183426595424e-07
+  },
+  {
+   "raw_exact_frac": 0.6384105538356992,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/word_mac/screenshot_2024-10-23_20-18-04.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7216797858149603,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.189175335980508e-07
+  },
+  {
+   "raw_exact_frac": 0.6043871969843106,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/inventor_windows/screenshot_2024-11-23_11-37-17.png",
+   "src_wh": [
+    3840,
+    1080
+   ],
+   "hw": [
+    960,
+    3456
+   ],
+   "tokens": 3240,
+   "same_geometry": true,
+   "exact_frac": 0.6194598162615741,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.5512732431943732e-07
+  },
+  {
+   "raw_exact_frac": 0.5888056609173712,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/vscode_mac/screenshot_2024-12-03_17-02-42.png",
+   "src_wh": [
+    2560,
+    1664
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.8344332438544183,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 4.464992287012137e-08
+  },
+  {
+   "raw_exact_frac": 0.5812615539801955,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/autocad_windows/screenshot_2024-12-05_10-57-21.png",
+   "src_wh": [
+    3840,
+    1080
+   ],
+   "hw": [
+    960,
+    3456
+   ],
+   "tokens": 3240,
+   "same_geometry": true,
+   "exact_frac": 0.6573767642425411,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.3054852843197295e-07
+  },
+  {
+   "raw_exact_frac": 0.6393383521154233,
+   "raw_max_abs": 4.76837158203125e-07,
+   "img": "data/screenspot-pro/images/word_mac/screenshot_2024-10-23_20-15-27.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7223338752453942,
+   "max_abs": 1.6689300537109375e-06,
+   "rel_l2": 1.1950363898449723e-07
+  },
+  {
+   "raw_exact_frac": 0.7880577469703159,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/eviews_windows/screenshot_2024-12-05_21-53-57.png",
+   "src_wh": [
+    2160,
+    1440
+   ],
+   "hw": [
+    1440,
+    2176
+   ],
+   "tokens": 3060,
+   "same_geometry": true,
+   "exact_frac": 0.9046966486247277,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 6.486548187467633e-08
+  },
+  {
+   "raw_exact_frac": 0.5891143513100272,
+   "raw_max_abs": 4.172325134277344e-07,
+   "img": "data/screenspot-pro/images/pycharm_mac/screenshot_2024-11-05_14-36-16.png",
+   "src_wh": [
+    5120,
+    2880
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7066663048676131,
+   "max_abs": 1.6689300537109375e-06,
+   "rel_l2": 1.1825500934037336e-07
+  },
+  {
+   "raw_exact_frac": 0.7936210682189543,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_ad16765f-de52-4903-b406-fb5213b94db9.png",
+   "src_wh": [
+    960,
+    540
+   ],
+   "hw": [
+    544,
+    960
+   ],
+   "tokens": 510,
+   "same_geometry": true,
+   "exact_frac": 0.8386054942810458,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 7.150175207470966e-08
+  },
+  {
+   "raw_exact_frac": 0.5819811093702809,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/origin_windows/screenshot_2024-12-05_16-55-42.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.5876790512055774,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.6570137972848897e-07
+  },
+  {
+   "raw_exact_frac": 0.5695509523180308,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/fruitloops_windows/screenshot_2024-11-04_10-49-26.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6516166125541125,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 8.930679484819848e-08
+  },
+  {
+   "raw_exact_frac": 0.5497753002025463,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/common_mac/screenshot_2024-10-23_14-59-35.png",
+   "src_wh": [
+    3456,
+    2234
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.6107613138146638,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.2796117232483084e-07
+  },
+  {
+   "raw_exact_frac": 0.7873894718477669,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/eviews_windows/screenshot_2024-12-05_22-00-17.png",
+   "src_wh": [
+    2160,
+    1440
+   ],
+   "hw": [
+    1440,
+    2176
+   ],
+   "tokens": 3060,
+   "same_geometry": true,
+   "exact_frac": 0.9041710282203159,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 6.465604229788369e-08
+  },
+  {
+   "raw_exact_frac": 0.5953114381984295,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/android_studio_mac/screenshot_2024-11-28_11-31-04.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6597031163482835,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.2053887132879026e-07
+  },
+  {
+   "raw_exact_frac": 0.5731162460359408,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/android_studio_mac/screenshot_2024-11-28_15-28-57.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6354171582414678,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.3587575153906073e-07
+  },
+  {
+   "raw_exact_frac": 0.564145005914628,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/android_studio_mac/screenshot_2024-11-28_15-02-38.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6352065675966475,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.3213538352374599e-07
+  },
+  {
+   "raw_exact_frac": 0.7559244791666667,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/mobile_a1c4c142-4b8e-4db8-a74f-f84f047cbf46.png",
+   "src_wh": [
+    1080,
+    2400
+   ],
+   "hw": [
+    2400,
+    1088
+   ],
+   "tokens": 2550,
+   "same_geometry": true,
+   "exact_frac": 0.7816757301879085,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 9.887131113828218e-08
+  },
+  {
+   "raw_exact_frac": 0.5565507651263465,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/common_windows/screenshot_2024-12-10_12-33-30.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.756387228021494,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 7.744863950165382e-08
+  },
+  {
+   "raw_exact_frac": 0.5809991279256688,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/solidworks_windows/screenshot_2024-12-01_21-17-23.png",
+   "src_wh": [
+    3840,
+    1080
+   ],
+   "hw": [
+    960,
+    3456
+   ],
+   "tokens": 3240,
+   "same_geometry": true,
+   "exact_frac": 0.6066212344071502,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4513291546336404e-07
+  },
+  {
+   "raw_exact_frac": 0.7804827920751634,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_488287f0-9da5-4c6a-b236-109d3df56137.png",
+   "src_wh": [
+    960,
+    540
+   ],
+   "hw": [
+    544,
+    960
+   ],
+   "tokens": 510,
+   "same_geometry": true,
+   "exact_frac": 0.8171900531045752,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 9.062529215952964e-08
+  },
+  {
+   "raw_exact_frac": 0.7808177083333333,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_a4c60b7d-7f78-4255-8804-2dfbd297e09b.png",
+   "src_wh": [
+    1600,
+    1116
+   ],
+   "hw": [
+    1120,
+    1600
+   ],
+   "tokens": 1750,
+   "same_geometry": true,
+   "exact_frac": 0.7874581473214286,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0452798449023248e-07
+  },
+  {
+   "raw_exact_frac": 0.6905396036255411,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_573eb5de-79cc-411a-a984-d7c28d8e5ce3.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.86616040361044,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 6.989618839270406e-08
+  },
+  {
+   "raw_exact_frac": 0.6318736904447297,
+   "raw_max_abs": 4.76837158203125e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_b2914206-25b0-46b6-a829-c1208293c3ac.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6594248850108225,
+   "max_abs": 1.9073486328125e-06,
+   "rel_l2": 1.2785210401489167e-07
+  },
+  {
+   "raw_exact_frac": 0.8161067708333334,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/mobile_c346d616-ffcb-4638-a049-2fc45d665e91.png",
+   "src_wh": [
+    1080,
+    2400
+   ],
+   "hw": [
+    2400,
+    1088
+   ],
+   "tokens": 2550,
+   "same_geometry": true,
+   "exact_frac": 0.8279725796568628,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0437413777708571e-07
+  },
+  {
+   "raw_exact_frac": 0.8223658343545751,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_79377abe-731c-4d3b-ab04-b332c4054b81.png",
+   "src_wh": [
+    960,
+    540
+   ],
+   "hw": [
+    544,
+    960
+   ],
+   "tokens": 510,
+   "same_geometry": true,
+   "exact_frac": 0.8338267207924837,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 8.989442079609944e-08
+  },
+  {
+   "raw_exact_frac": 0.5899978613123994,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/vscode_mac/screenshot_2024-12-03_17-04-24.png",
+   "src_wh": [
+    2560,
+    1664
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.8366085918629227,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 4.408788711884881e-08
+  },
+  {
+   "raw_exact_frac": 0.5613866813903151,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/photoshop_windows/screenshot_2024-12-05_12-04-03.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6324878640013087,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.284618065255927e-07
+  },
+  {
+   "raw_exact_frac": 0.6010297938053543,
+   "raw_max_abs": 2.980232238769531e-07,
+   "img": "data/screenspot-pro/images/vmware_mac/screenshot_2024-11-28_19-22-39.png",
+   "src_wh": [
+    3456,
+    2234
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.7767386075571155,
+   "max_abs": 1.1920928955078125e-06,
+   "rel_l2": 6.785304407230797e-08
+  },
+  {
+   "raw_exact_frac": 0.5942291407193538,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/davinci_mac/screenshot_2024-12-07_23-22-12.png",
+   "src_wh": [
+    3456,
+    2234
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.7519015252302235,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 6.328669144295418e-08
+  },
+  {
+   "raw_exact_frac": 0.561431442481884,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/vmware_mac/screenshot_2024-11-28_18-54-26.png",
+   "src_wh": [
+    3456,
+    2234
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.5908568746225845,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.2567434737320582e-07
+  },
+  {
+   "raw_exact_frac": 0.5675233045781738,
+   "raw_max_abs": 4.172325134277344e-07,
+   "img": "data/screenspot-pro/images/common_mac/Screenshot 2024-11-07 at 1.57.08 PM.png",
+   "src_wh": [
+    6016,
+    3384
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6265971265289942,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4343223142532224e-07
+  },
+  {
+   "raw_exact_frac": 0.5532279161003725,
+   "raw_max_abs": 2.980232238769531e-07,
+   "img": "data/screenspot-pro/images/blender_windows/screenshot_2024-12-02_13-43-03.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7462484977474076,
+   "max_abs": 1.1920928955078125e-06,
+   "rel_l2": 7.36361727149415e-08
+  },
+  {
+   "raw_exact_frac": 0.5742583709289741,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/premiere_windows/screenshot_2024-12-07_22-37-31.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.776361288602386,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.0652798465571323e-07
+  },
+  {
+   "raw_exact_frac": 0.5464867731607287,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/davinci_mac/screenshot_2024-12-07_23-21-15.png",
+   "src_wh": [
+    3456,
+    2234
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.6993668659105777,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 7.655051348365305e-08
+  },
+  {
+   "raw_exact_frac": 0.6317789148230646,
+   "raw_max_abs": 4.76837158203125e-07,
+   "img": "data/screenspot-pro/images/quartus_windows/screenshot_2024-11-02_18-31-17.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6433387878473271,
+   "max_abs": 1.9073486328125e-06,
+   "rel_l2": 1.486279188611661e-07
+  },
+  {
+   "raw_exact_frac": 0.5957895438500453,
+   "raw_max_abs": 2.980232238769531e-07,
+   "img": "data/screenspot-pro/images/unreal_engine_windows/screenshot_2024-12-15_23-58-06.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.8249684998867411,
+   "max_abs": 1.1920928955078125e-06,
+   "rel_l2": 4.124222741097583e-08
+  },
+  {
+   "raw_exact_frac": 0.6138953252416188,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/matlab_mac/screenshot_2024-12-01_16-33-55.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6803399180761099,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4003217074787244e-07
+  },
+  {
+   "raw_exact_frac": 0.6157933501683501,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_819d6d6a-0ea9-46e0-869d-e17d271381ca.png",
+   "src_wh": [
+    1316,
+    1050
+   ],
+   "hw": [
+    1056,
+    1344
+   ],
+   "tokens": 1386,
+   "same_geometry": true,
+   "exact_frac": 0.6769924411525974,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.1377144204516298e-07
+  },
+  {
+   "raw_exact_frac": 0.6713073792686035,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/illustrator_windows/screenshot_2024-11-29_17-26-37.png",
+   "src_wh": [
+    5120,
+    1440
+   ],
+   "hw": [
+    960,
+    3488
+   ],
+   "tokens": 3270,
+   "same_geometry": true,
+   "exact_frac": 0.6961276957505097,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.1562536883502617e-07
+  },
+  {
+   "raw_exact_frac": 0.6603134556214135,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_147f0485-994a-4176-bd82-88d81ab8607a.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6717543675437934,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.3076920879484533e-07
+  },
+  {
+   "raw_exact_frac": 0.8085524748093682,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/stata_windows/screenshot_2024-12-05_21-06-49.png",
+   "src_wh": [
+    2160,
+    1440
+   ],
+   "hw": [
+    1440,
+    2176
+   ],
+   "tokens": 3060,
+   "same_geometry": true,
+   "exact_frac": 0.8189530781930828,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0592571442202825e-07
+  },
+  {
+   "raw_exact_frac": 0.6062133286715535,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/inventor_windows/screenshot_2024-11-23_13-38-48.png",
+   "src_wh": [
+    3840,
+    1080
+   ],
+   "hw": [
+    960,
+    3456
+   ],
+   "tokens": 3240,
+   "same_geometry": true,
+   "exact_frac": 0.6215091909400721,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.5637372996479826e-07
+  },
+  {
+   "raw_exact_frac": 0.5808053607608477,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/android_studio_mac/screenshot_2024-11-28_15-48-39.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6549920600838115,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.294739178092641e-07
+  },
+  {
+   "raw_exact_frac": 0.5961164145845914,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/common_mac/screenshot_2024-10-23_15-07-13.png",
+   "src_wh": [
+    3456,
+    2234
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.6082227034269324,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.3550963728903298e-07
+  },
+  {
+   "raw_exact_frac": 0.7758332056781045,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/mobile_597cf265-2586-43ab-8048-99e06141f39f.png",
+   "src_wh": [
+    1080,
+    2400
+   ],
+   "hw": [
+    2400,
+    1088
+   ],
+   "tokens": 2550,
+   "same_geometry": true,
+   "exact_frac": 0.7898451542075163,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0171421394034041e-07
+  },
+  {
+   "raw_exact_frac": 0.3855103325344706,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/davinci_mac/screenshot_2024-12-01_19-45-27.png",
+   "src_wh": [
+    3456,
+    2234
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.7285105141656603,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 5.0877346779998334e-08
+  },
+  {
+   "raw_exact_frac": 0.628490377718212,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_200e430d-ec76-48af-987c-ad658b74ab33.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.645259075650609,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.4237778600545425e-07
+  },
+  {
+   "raw_exact_frac": 0.5360985005788785,
+   "raw_max_abs": 2.980232238769531e-07,
+   "img": "data/screenspot-pro/images/blender_windows/screenshot_2024-12-02_16-45-41.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.640849354739253,
+   "max_abs": 1.1920928955078125e-06,
+   "rel_l2": 7.866756845942291e-08
+  },
+  {
+   "raw_exact_frac": 0.5691700801620859,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/origin_windows/screenshot_2024-11-16_18-42-14.png",
+   "src_wh": [
+    3840,
+    2160
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.5829958180748515,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.57501887088074e-07
+  },
+  {
+   "raw_exact_frac": 0.8054073159211601,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_j3nekk.png",
+   "src_wh": [
+    1920,
+    1080
+   ],
+   "hw": [
+    1088,
+    1920
+   ],
+   "tokens": 2040,
+   "same_geometry": true,
+   "exact_frac": 0.9153964971405228,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 3.951624094611361e-08
+  },
+  {
+   "raw_exact_frac": 0.571701985332981,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-pro/images/premiere_windows/screenshot_2024-12-07_23-08-45.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.8217066061361119,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 9.723525096205776e-08
+  },
+  {
+   "raw_exact_frac": 0.7784471465320122,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_2086f81a-7a9f-472f-bfe7-50394f5a2bc6.png",
+   "src_wh": [
+    1268,
+    1312
+   ],
+   "hw": [
+    1312,
+    1280
+   ],
+   "tokens": 1640,
+   "same_geometry": true,
+   "exact_frac": 0.7883763259019309,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 1.0363218194697765e-07
+  },
+  {
+   "raw_exact_frac": 0.6502581947485654,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_a43882ed-3d5d-40c3-b077-a256acf058ec.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.6790652646166818,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.2954522787822498e-07
+  },
+  {
+   "raw_exact_frac": 0.5507413341261451,
+   "raw_max_abs": 2.980232238769531e-07,
+   "img": "data/screenspot-pro/images/blender_windows/screenshot_2024-12-02_16-20-59.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7255306844923487,
+   "max_abs": 1.1920928955078125e-06,
+   "rel_l2": 8.428572328966766e-08
+  },
+  {
+   "raw_exact_frac": 0.773498774509804,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/mobile_df977636-55ed-4c99-8ff1-569ef8e6c78a.png",
+   "src_wh": [
+    1080,
+    2400
+   ],
+   "hw": [
+    2400,
+    1088
+   ],
+   "tokens": 2550,
+   "same_geometry": true,
+   "exact_frac": 0.8024324703839869,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 9.182843285771014e-08
+  },
+  {
+   "raw_exact_frac": 0.5876271221756744,
+   "raw_max_abs": 2.384185791015625e-07,
+   "img": "data/screenspot-pro/images/vscode_mac/screenshot_2024-11-16_14-47-39.png",
+   "src_wh": [
+    2560,
+    1664
+   ],
+   "hw": [
+    1472,
+    2304
+   ],
+   "tokens": 3312,
+   "same_geometry": true,
+   "exact_frac": 0.7566709165219907,
+   "max_abs": 9.5367431640625e-07,
+   "rel_l2": 4.548087417788338e-08
+  },
+  {
+   "raw_exact_frac": 0.5706910686728395,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/pc_639ab093-46ed-4332-9229-125647aad9da.png",
+   "src_wh": [
+    362,
+    313
+   ],
+   "hw": [
+    480,
+    576
+   ],
+   "tokens": 270,
+   "same_geometry": true,
+   "exact_frac": 0.5719690393518518,
+   "max_abs": 1.1920928955078125e-06,
+   "rel_l2": 1.141385013170293e-07
+  },
+  {
+   "raw_exact_frac": 0.6181186435458896,
+   "raw_max_abs": 4.172325134277344e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/mobile_86bad4a5-d11b-4f2d-b367-5180a49ca4b5.png",
+   "src_wh": [
+    1170,
+    2532
+   ],
+   "hw": [
+    2560,
+    1184
+   ],
+   "tokens": 2960,
+   "same_geometry": true,
+   "exact_frac": 0.6583434508727477,
+   "max_abs": 1.6689300537109375e-06,
+   "rel_l2": 1.35244178522953e-07
+  },
+  {
+   "raw_exact_frac": 0.6065577848145072,
+   "raw_max_abs": 3.5762786865234375e-07,
+   "img": "data/screenspot-v2/screenspotv2_image/web_3eca74aa-1d45-45a3-ae2b-694ae83b0068.png",
+   "src_wh": [
+    2560,
+    1440
+   ],
+   "hw": [
+    1376,
+    2464
+   ],
+   "tokens": 3311,
+   "same_geometry": true,
+   "exact_frac": 0.7369000231236786,
+   "max_abs": 1.430511474609375e-06,
+   "rel_l2": 1.1885149575618925e-07
+  }
+ ],
+ "vision": [
+  {
+   "img": "out/app_1280.png",
+   "rows": 1000,
+   "same_len": true,
+   "rel_l2": 0.0,
+   "py_log": "vision: 1000 rows, img_prep 0.00 ms, vision 0.662 s",
+   "toks_log": "vision: 1000 rows, img_prep 3.42 ms, vision 0.670 s"
+  },
+  {
+   "img": "out/app_2304x1440.png",
+   "rows": 3240,
+   "same_len": true,
+   "rel_l2": 0.0,
+   "py_log": "vision: 3240 rows, img_prep 0.00 ms, vision 3.873 s",
+   "toks_log": "vision: 3240 rows, img_prep 10.33 ms, vision 4.006 s"
+  },
+  {
+   "img": "data/screenspot-pro/images/photoshop_windows/screenshot_2024-12-05_10-57-15.png",
+   "rows": 3311,
+   "same_len": true,
+   "rel_l2": 2.283823278048658e-06,
+   "py_log": "vision: 3311 rows, img_prep 0.00 ms, vision 4.266 s",
+   "toks_log": "vision: 3311 rows, img_prep 20.54 ms, vision 4.508 s"
+  },
+  {
+   "img": "data/screenspot-pro/images/premiere_windows/screenshot_2024-12-07_22-40-27.png",
+   "rows": 3311,
+   "same_len": true,
+   "rel_l2": 2.350853719690349e-06,
+   "py_log": "vision: 3311 rows, img_prep 0.00 ms, vision 4.493 s",
+   "toks_log": "vision: 3311 rows, img_prep 27.92 ms, vision 4.606 s"
+  },
+  {
+   "img": "data/screenspot-v2/screenspotv2_image/mobile_c9c47c96-1b18-45dd-8e88-f0b48c54617d.png",
+   "rows": 2960,
+   "same_len": true,
+   "rel_l2": 2.7693765787262237e-06,
+   "py_log": "vision: 2960 rows, img_prep 0.00 ms, vision 3.855 s",
+   "toks_log": "vision: 2960 rows, img_prep 16.67 ms, vision 3.868 s"
+  },
+  {
+   "img": "data/screenspot-pro/images/common_windows/screenshot_2024-12-10_12-28-42.png",
+   "rows": 3311,
+   "same_len": true,
+   "rel_l2": 2.245619498353335e-06,
+   "py_log": "vision: 3311 rows, img_prep 0.00 ms, vision 4.573 s",
+   "toks_log": "vision: 3311 rows, img_prep 60.99 ms, vision 4.623 s"
+  }
+ ]
+}

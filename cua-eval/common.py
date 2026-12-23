@@ -154,3 +154,19 @@ def run_m5vl(ids, emb_path, n_new=64, eos=11, extra_args=(), extra_env=None):
     bench = json.loads(lines[1]) if len(lines) > 1 else {}
     bench["wall_s"] = wall
     return out, bench
+
+
+def run_native(image, prompt, system=None, n_new=1024, eos=11, spec=True, extra_env=None, m5=None):
+    """No Python in the loop: m5 takes the PNG and the prompt text, renders the chat template, tokenizes, preprocesses
+    the image (libtoks_img) and decodes the answer itself (toks). Returns (answer_text, out_ids, bench)."""
+    wd = CUA / "out/tmp"; wd.mkdir(parents=True, exist_ok=True); idf = wd / f"n{os.getpid()}.ids"
+    cmd = [str(m5 or ROOT / "engine/m5"), "--model", str(PACKED), "--hf-dir", str(MODEL_SRC), "--prompt", prompt,
+           "--n", str(n_new), "--eos", str(eos), "--bench", "--ids-out", str(idf)]
+    if image is not None: cmd += ["--image", str(image)]
+    if system: cmd += ["--system", system]
+    if spec: cmd += ["--spec"]
+    env = dict(os.environ, NM5_BACKEND="metal", NM5_METALLIB=str(ROOT / "metal/build/nm5.metallib"), **(extra_env or {}))
+    t0 = time.time(); r = subprocess.run(cmd, capture_output=True, text=True, env=env); wall = time.time() - t0
+    if r.returncode != 0: raise RuntimeError(f"m5 failed: {r.stderr[-2000:]}")
+    bench = json.loads([l for l in r.stderr.splitlines() if l.startswith("{")][-1]); bench["wall_s"] = wall
+    return r.stdout[:-1] if r.stdout.endswith("\n") else r.stdout, [int(x) for x in idf.read_text().split()], bench
