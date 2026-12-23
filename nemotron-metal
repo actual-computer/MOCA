@@ -110,7 +110,16 @@ def cmd_run(argv):
     p.add_argument("--think", action="store_true"); p.add_argument("--no-spec", action="store_true"); p.add_argument("--bench", action="store_true")
     a = p.parse_args(argv)
     hw_check(quiet=True); need_engine(); need_model()
-    os.execve(ENGINE, engine_args(a.prompt, a.system, a.image, a.n, a.temp, a.top_p, a.think, not a.no_spec, a.bench), engine_env())
+    proc = subprocess.Popen(engine_args(a.prompt, a.system, a.image, a.n, a.temp, a.top_p, a.think, not a.no_spec, a.bench),
+                            env=engine_env(), stdout=subprocess.PIPE)
+    raw, sent = b"", 0   # answer to stdout without the end-of-turn marker; engine logs/bench JSON stay on stderr
+    while True:
+        b = proc.stdout.read1(65536)
+        if not b: break
+        raw += b; t = clean(raw.decode("utf-8", "ignore")); safe = max(sent, len(t) - HOLD)
+        sys.stdout.write(t[sent:safe]); sys.stdout.flush(); sent = safe
+    t = clean(raw.decode("utf-8", "replace"), final=True); sys.stdout.write(t[sent:] + "\n")
+    sys.exit(proc.wait())
 
 
 # ---------------------------------------------------------------- serve (OpenAI-compatible, single stream)
