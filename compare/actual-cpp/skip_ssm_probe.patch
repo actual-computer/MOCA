@@ -1,0 +1,31 @@
+diff --git a/engine/metal_fwd.c b/engine/metal_fwd.c
+index aa57e3e..004265b 100644
+--- a/engine/metal_fwd.c
++++ b/engine/metal_fwd.c
+@@ -24,7 +24,7 @@ typedef struct {
+ } mlayer;
+ 
+ static struct {
+-  int mhead1, pmax, ok, ctx, XW, ck2, kdraft, ovf, tmax, gatef, munion, skip_conv, skip_gn; mlayer *L, M[2]; float *normf, *enorm, *hnorm, *fnorm;
++  int mhead1, pmax, ok, ctx, XW, ck2, kdraft, ovf, tmax, gatef, munion, skip_conv, skip_gn, skip_ssm; mlayer *L, M[2]; float *normf, *enorm, *hnorm, *fnorm;
+   float *x, *x2, *xf, *zx, *xbc, *dts, *ys, *logit, *wt, *r, *qv, *kk, *vv, *logits[2], *mlogits, *part, *mx, *mt, *mh;
+   uint32_t *idx, *tok[4], *am, *mtok, *mdraft, *ovl, *mdraft2; double ovl_sum, ovl_n, ch_n, ch_ok; int chain;
+   uint16_t *xh, *lat, *lat2, *hb, *sh, *ah;
+@@ -137,7 +137,7 @@ int metal_init(model *m, int ctx) {
+   G.chain = getenv("NM5_CHAIN") ? atoi(getenv("NM5_CHAIN")) : 0; G.mdraft2 = nm5_mtl_alloc(T * 4);
+   if (getenv("NM5_OVL")) G.ovl = nm5_mtl_alloc((size_t)NL * 2 * 64 * 4);
+   G.ovf = getenv("NM5_OVF") != NULL; G.gatef = !getenv("NM5_GATE_H"); G.munion = getenv("NM5_MOE_UNION") ? atoi(getenv("NM5_MOE_UNION")) : 3;   // phase 5: sparse union through T=3
+-  G.skip_conv = getenv("NM5_SKIP_CONV") != NULL; G.skip_gn = getenv("NM5_SKIP_GN") != NULL;   // timing experiments only
++  G.skip_conv = getenv("NM5_SKIP_CONV") != NULL; G.skip_gn = getenv("NM5_SKIP_GN") != NULL; G.skip_ssm = getenv("NM5_SKIP_SSM") != NULL;   // timing experiments only
+   G.tmax = getenv("NM5_TMAX") ? atoi(getenv("NM5_TMAX")) : 8;   // M=16 kernels measured slower than 2 x M=8 if (G.tmax < 1 || G.tmax > TMAX) G.tmax = TMAX;
+   G.ok = 1;
+   if (m->has_mtp) draft_q_build(m);   // ~0.15 s, at load so it is not part of the first decode
+@@ -171,7 +171,7 @@ static void blk(model *m, layer *l, mlayer *g, float *x, int T, int pos, int ck)
+     gemv(l->in_proj, IP, H, T, G.xh, XW, G.zx, IP, 0);
+     if (!G.skip_conv) nm5_mtl_mamba_conv_rows(G.zx, IP, g->cst[a], g->cst[b], ck >= 0 ? g->cst[a] : NULL, ck,
+                             ck2 >= 0 ? g->cst[c2] : NULL, ck2, g->convw, g->convb, G.xbc, g->dtb, G.dts, MI, CD, NH, T);
+-    nm5_mtl_mamba_ssm_rows(g->ssm[a], g->ssm[b], ck >= 0 ? g->ssm[a] : NULL, ck, ck2 >= 0 ? g->ssm[c2] : NULL, ck2, G.xbc, G.dts, g->A, g->D,
++    if (!G.skip_ssm) nm5_mtl_mamba_ssm_rows(g->ssm[a], g->ssm[b], ck >= 0 ? g->ssm[a] : NULL, ck, ck2 >= 0 ? g->ssm[c2] : NULL, ck2, G.xbc, G.dts, g->A, g->D,
+                            G.zx, IP, G.ys, NH, m->m_head_dim, m->m_groups, CD, T);
+     if (!G.skip_gn) nm5_mtl_group_rmsnorm_rows(G.ys, g->gnw, G.xh, MI, MI / m->m_groups, T, m->eps);
+     gemv(l->out_proj, H, MI, T, G.xh, MI, x, H, NM5_ACCUM);

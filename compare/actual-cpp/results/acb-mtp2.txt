@@ -1,0 +1,7 @@
+0.31.671.515 I decoded  256 tokens in    7.390 seconds, speed:   34.640 t/s
+0.31.671.515 I n_draft   = 2
+0.31.671.517 I n_drafted = 221
+0.31.671.517 I n_accept  = 145
+0.31.671.517 I accept    = 65.611%
+0.31.671.531 I common_perf_print: prompt eval time =    6767.90 ms /   358 tokens (   18.90 ms per token,    52.90 tokens per second)
+0.31.671.532 I common_perf_print:        eval time =       0.00 ms /     1 runs   (    0.00 ms per token,      inf tokens per second)

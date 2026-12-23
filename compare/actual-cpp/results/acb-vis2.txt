@@ -1,0 +1,5 @@
+0.04.745.052 I mtmd batch encoding done in 588 ms
+0.04.745.057 I decoding image batch 1/1, n_tokens_batch = 1000
+0.05.413.840 I image decoded (batch 1/1) in 668 ms
+0.07.546.594 I llama_perf_context_print: prompt eval time =    2022.28 ms /  1019 tokens (    1.98 ms per token,   503.89 tokens per second)
+0.07.546.595 I llama_perf_context_print:        eval time =    1365.94 ms /    31 runs   (   44.06 ms per token,    22.70 tokens per second)

@@ -1,0 +1,10 @@
+# X: our engine, same session/background (~31% GPU: WindowServer ~17%, Safari ~13%), 2026-12-22
+# bench/gpulock.sh bench/spec3.sh 01 03 05 07   (128 tok)
+p01 greedy 42.47  k2 61.98  k3 71.20
+p03 greedy 43.02  k2 61.30  k3 63.67
+p05 greedy 43.11  k2 63.80  k3 73.79
+p07 greedy 43.26  k2 63.38  k3 70.26
+# prefill random 3353 tok (clean worktree at 73abf2d + skip_ssm_probe.patch), engine/m5 --bench --n 1 --prompt-len 3353
+X=1             1163.62 tok/s (2.882 s)   1155.76 (2.901 s)
+NM5_SKIP_SSM=1  1459.27 tok/s (2.298 s)   1475.67 (2.272 s)   [timing only, output invalid]
+# vision 1280x800 (1000 rows), visbench fp32 tower, best of 3: 665.8 ms, rel_l2 8.331e-06
