@@ -636,11 +636,79 @@ static int decode_spec3(model *m, state *s, const int *ids, const float *phid, i
   return ng;
 }
 
+// D2: exact-rollback test (methodology from actual-cpp tests/test-rs-rollback-exact.cpp, MIT; own code). NM5_RBTEST=1.
+// A T=3 verify [y, t1, t2] keeps the Mamba conv/SSM state after rows 0/1/2 in 3 buffers; accepting a drafts keeps
+// buffer a. Tier A (must be byte-exact): for each cut a, re-run the T=3 verify from the restored pre-step state with
+// every row after the cut replaced by other tokens; the kept state (conv + SSM of all Mamba layers), the KV rows <= a
+// and the logits rows <= a must not change (no leakage across the cut, batch-composition independent).
+// Control: the same verify repeated must be byte-identical. Tier B (reported, not gated): the same rows replayed as
+// T=1 greedy steps (different GEMV kernels: M=4 padded vs M=1) -> max |logit diff| and argmax agreement.
+static size_t cmp_bytes(const void *a, const void *b, size_t n) { size_t d = 0; const uint8_t *x = a, *y = b; for (size_t i = 0; i < n; i++) d += x[i] != y[i]; return d; }
+static int rollback_test(model *m, state *s, int y) {
+  int H = m->H, V = m->vocab, pos = s->pos, nl = m->n_layers, hd = m->head_dim, nkv = m->n_kv;
+  size_t ssz = (size_t)m->m_heads * m->m_head_dim * m->d_state * 4, csz = (size_t)(m->d_conv - 1) * m->conv_dim * 4;
+  char *snap_s = malloc(ssz * nl), *snap_c = malloc(csz * nl), *ck_s[2], *ck_c[2]; uint16_t *kv[2]; float *lg[2];
+  for (int j = 0; j < 2; j++) { ck_s[j] = malloc(ssz * nl * 3); ck_c[j] = malloc(csz * nl * 3); kv[j] = malloc((size_t)nl * 3 * 2 * nkv * hd * 2); lg[j] = malloc((size_t)3 * V * 4); }
+  float *lg1 = malloc((size_t)3 * V * 4);
+  int cur0[512], t1 = getenv("NM5_RBT1") ? atoi(getenv("NM5_RBT1")) : 1010, t2 = getenv("NM5_RBT2") ? atoi(getenv("NM5_RBT2")) : 2026, fail = 0;
+  for (int i = 0; i < nl; i++) if (m->L[i].type == L_MAMBA) {
+    mlayer *g = &G.L[i]; cur0[i] = g->cur; memcpy(snap_s + ssz * i, g->ssm[g->cur], ssz); memcpy(snap_c + csz * i, g->cst[g->cur], csz);
+  }
+  #define RESTORE() for (int i = 0; i < nl; i++) if (m->L[i].type == L_MAMBA) { mlayer *g = &G.L[i]; g->cur = cur0[i]; \
+    memcpy(g->ssm[g->cur], snap_s + ssz * i, ssz); memcpy(g->cst[g->cur], snap_c + csz * i, csz); }
+  #define KVO(i, kvh, r) (((size_t)(kvh) * G.ctx + pos + (r)) * hd)
+  #define KVD(i, r, kvh, v) (((((size_t)(i) * 3 + (r)) * 2 + (v)) * nkv + (kvh)) * hd)
+  // run verify with tokens tk into slot j (state checkpoints, KV rows, logits)
+  #define VERIFY(j, tk) do { RESTORE(); for (int r = 0; r < 3; r++) G.tok[0][r] = (tk)[r]; \
+    nm5_mtl_begin(); G.ck2 = 1; nm5_mtl_embed(m->embed->data, m->embed->nbytes, G.tok[0], G.x, H, 3); layers(m, G.x, 3, pos, 0); G.ck2 = -1; \
+    head(m, G.x, G.normf, 3, G.logits[0]); nm5_mtl_end(); memcpy(lg[j], G.logits[0], (size_t)3 * V * 4); \
+    for (int i = 0; i < nl; i++) { mlayer *g = &G.L[i]; \
+      if (m->L[i].type == L_MAMBA) for (int a_ = 0; a_ < 3; a_++) { memcpy(ck_s[j] + ssz * (i * 3 + a_), g->ssm[(g->cur + a_) % 3], ssz); memcpy(ck_c[j] + csz * (i * 3 + a_), g->cst[(g->cur + a_) % 3], csz); } \
+      else if (m->L[i].type == L_ATTN) for (int r = 0; r < 3; r++) for (int h_ = 0; h_ < nkv; h_++) { \
+        memcpy(kv[j] + KVD(i, r, h_, 0), g->Kc + KVO(i, h_, r), hd * 2); memcpy(kv[j] + KVD(i, r, h_, 1), g->Vc + KVO(i, h_, r), hd * 2); } } } while (0)
+  int base[3] = {y, t1, t2};
+  VERIFY(0, base);
+  for (int a = 0; a < 3; a++) {
+    int alt[3] = {y, a >= 1 ? t1 : t1 + 7, a >= 2 ? t2 : t2 + 7};   // a = 2: nothing after the cut -> repeat control
+    VERIFY(1, alt);
+    size_t dl = cmp_bytes(lg[0], lg[1], (size_t)(a + 1) * V * 4), ds = 0, dc = 0, dkv = 0;
+    for (int i = 0; i < nl; i++) {
+      if (m->L[i].type == L_MAMBA) { ds += cmp_bytes(ck_s[0] + ssz * (i * 3 + a), ck_s[1] + ssz * (i * 3 + a), ssz); dc += cmp_bytes(ck_c[0] + csz * (i * 3 + a), ck_c[1] + csz * (i * 3 + a), csz); }
+      else if (m->L[i].type == L_ATTN) dkv += cmp_bytes(kv[0] + KVD(i, 0, 0, 0), kv[1] + KVD(i, 0, 0, 0), (size_t)(a + 1) * 2 * nkv * hd * 2);
+    }
+    int ok = !dl && !ds && !dc && !dkv; fail |= !ok;
+    fprintf(stderr, "rbtest A accept=%d (%s): differing bytes logits %zu, ssm %zu, conv %zu, kv %zu -> %s\n", a,
+            a < 2 ? "rows after cut replaced" : "repeat control", dl, ds, dc, dkv, ok ? "EXACT" : "DIFF");
+  }
+  // Tier B: T=1 replay of all 3 rows from the restored state
+  RESTORE();
+  for (int r = 0; r < 3; r++) {
+    G.tok[0][0] = base[r];
+    nm5_mtl_begin(); nm5_mtl_embed(m->embed->data, m->embed->nbytes, G.tok[0], G.x, H, 1); layers(m, G.x, 1, pos + r, -1);
+    head(m, G.x, G.normf, 1, G.logits[0]); nm5_mtl_end(); memcpy(lg1 + (size_t)r * V, G.logits[0], (size_t)V * 4);
+  }
+  for (int r = 0; r < 3; r++) {
+    float md = 0; int a3 = 0, a1 = 0;
+    for (int v = 0; v < V; v++) { float d = fabsf(lg[0][(size_t)r * V + v] - lg1[(size_t)r * V + v]); if (d > md) md = d;
+      if (lg[0][(size_t)r * V + v] > lg[0][(size_t)r * V + a3]) a3 = v; if (lg1[(size_t)r * V + v] > lg1[(size_t)r * V + a1]) a1 = v; }
+    fprintf(stderr, "rbtest B row %d: T=3 verify vs T=1 replay max |logit diff| %.3g, argmax %d vs %d %s\n", r, md, a3, a1, a3 == a1 ? "same" : "DIFFERENT");
+  }
+  RESTORE();
+  #undef RESTORE
+  #undef VERIFY
+  #undef KVO
+  #undef KVD
+  free(snap_s); free(snap_c); free(lg1);
+  for (int j = 0; j < 2; j++) { free(ck_s[j]); free(ck_c[j]); free(kv[j]); free(lg[j]); }
+  return fail;
+}
+
 // Entry from gen.c (greedy only). Returns number of tokens in out.
 int metal_decode(model *m, state *s, const int *ids, const float *hid, int T, int y, int n, int eos, int spec,
                  int *out, int ng, double *stats, void (*on_logits)(const float *, int, void *), void *ud) {
   double calls = 0, acc = 0;
   nm5_mtl_counters_reset();
+  if (getenv("NM5_RBTEST")) { int f = rollback_test(m, s, y); fprintf(stderr, "rbtest: %s\n", f ? "FAIL" : "PASS"); exit(f); }
   if (getenv("NM5_PROFILE")) { G.am[0] = G.am[1] = 1000; memset(G.x, 0, (size_t)TMAX * m->H * 4); for (int i = 0; i < TMAX * m->H; i++) G.x[i] = 0.01f * ((i * 7) % 13 - 6); profile(m); exit(0); }
   if (spec && m->has_mtp && G.kdraft >= 3) ng = decode_spec3(m, s, ids, hid, T, y, n, eos, out, ng, &calls, &acc, on_logits, ud);
   else if (spec && m->has_mtp) ng = decode_spec(m, s, ids, hid, T, y, n, eos, out, ng, &calls, &acc, on_logits, ud);
