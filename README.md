@@ -4,6 +4,9 @@
 **M5 Max with 128 GB**. Text and screenshots in, OpenAI-compatible server out. No llama.cpp, MLX or PyTorch at
 runtime.
 
+
+> MOCA is based on NVIDIA's [NOCA](https://github.com/NVIDIA/NOCA) (NVIDIA Open Computer Agent): same idea, same model, brought to Apple silicon with Metal. The inference engine is our own code (no NOCA source is included); NOCA is Apache-2.0 and is credited in NOTICE. MOCA is an independent project and is not affiliated with or endorsed by NVIDIA.
+
 ## Requirements
 - Apple M5-class Mac (M5 Max tested) with **128 GB** unified memory. Other machines are refused up front.
 - macOS with Xcode command-line tools (`xcode-select --install`; Metal compiler via `xcrun metal`).

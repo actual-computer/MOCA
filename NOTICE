@@ -19,3 +19,6 @@ affiliated with or endorsed by NVIDIA.
 
 The chunked SSD-scan prefill idea credited in NOTES-ACPP.md comes from actual-cpp (Actual Computer's llama.cpp fork,
 MIT); no actual-cpp or llama.cpp code is included.
+
+MOCA (Metal Open Computer Agent) is named after and based on NVIDIA's NOCA (NVIDIA Open Computer Agent),
+https://github.com/NVIDIA/NOCA, Apache License 2.0. No NOCA source code is included in this repository.
