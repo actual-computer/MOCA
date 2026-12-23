@@ -1,3 +1,5 @@
+![Red hands holding a glowing panel with the Actual Computer mark](docs/moca-banner.jpg)
+
 # MOCA
 
 **Metal Open Computer Agent.** NOCA's model on a Mac: a from-scratch C + Metal inference engine for **NVIDIA Nemotron 3.5 Super VL (120B-A12B, NVFP4)** on an Apple **M5 Max with 128 GB**. Text and screenshots in, OpenAI-compatible server out. No llama.cpp, MLX, or PyTorch at runtime.
