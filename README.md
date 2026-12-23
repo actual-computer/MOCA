@@ -1,6 +1,6 @@
-# nemotron-metal
+# MOCA
 
-A from-scratch C + Metal inference engine for **NVIDIA Nemotron 3.5 Super VL (120B-A12B, NVFP4)** on an Apple
+**Metal Open Computer Agent.** NOCA's model on a Mac: a from-scratch C + Metal inference engine for **NVIDIA Nemotron 3.5 Super VL (120B-A12B, NVFP4)** on an Apple
 **M5 Max with 128 GB**. Text and screenshots in, OpenAI-compatible server out. No llama.cpp, MLX or PyTorch at
 runtime.
 
@@ -13,27 +13,27 @@ runtime.
 
 ## Install
 ```
-git clone --recursive https://github.com/<org>/nemotron-metal
-cd nemotron-metal
+git clone --recursive https://github.com/<org>/moca
+cd moca
 make                      # builds third_party/toks, the Metal library and the engine
-./nemotron-metal check    # hardware + file status
-./nemotron-metal pull     # download nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 and repack (~10 min after download)
+./moca check    # hardware + file status
+./moca pull     # download nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 and repack (~10 min after download)
 ```
 Weights live in `models/` (override with `NEMOTRON_METAL_MODELS=/path`). If Hugging Face asks you to accept the
 model's terms, do that on huggingface.co and set `HF_TOKEN`.
 
 ## Run
 ```
-./nemotron-metal run "Explain NVFP4 in two sentences."
-./nemotron-metal run "Click the sign-in button. Answer with coordinates." --image screenshot.png
-./nemotron-metal run "..." --think --n 2048 --bench      # reasoning on, longer budget, timings JSON on stderr
+./moca run "Explain NVFP4 in two sentences."
+./moca run "Click the sign-in button. Answer with coordinates." --image screenshot.png
+./moca run "..." --think --n 2048 --bench      # reasoning on, longer budget, timings JSON on stderr
 ```
 Greedy decoding uses the model's MTP head for speculative decoding by default (same output as plain greedy;
 `--no-spec` turns it off). `--temp T --top-p P` samples instead.
 
 ## Serve (OpenAI-compatible)
 ```
-./nemotron-metal serve --port 8080
+./moca serve --port 8080
 curl localhost:8080/v1/chat/completions -H 'content-type: application/json' -d '{
   "messages": [{"role": "user", "content": [
      {"type": "image_url", "image_url": {"url": "data:image/png;base64,'"$(base64 -i shot.png)"'"}},
@@ -48,7 +48,7 @@ curl localhost:8080/v1/chat/completions -H 'content-type: application/json' -d '
 - Any OpenAI client works with `base_url="http://localhost:8080/v1"` and any API key.
 
 ## Performance (M5 Max, 128 GB)
-| | nemotron-metal | reference |
+| | moca | reference |
 |---|---|---|
 | greedy decode | ~49.8 tok/s (86% of the 58.1 tok/s bandwidth roofline) | MLX q8: 31.8; actual-cpp (llama.cpp fork, GGUF): 22.9 |
 | MTP speculative decode | ~73 tok/s avg, 81.9 best | actual-cpp MTP: 35-52 |
