@@ -1,0 +1,31 @@
+# https://github.com/actions/labeler
+metal:
+  - changed-files:
+      - any-glob-to-any-file:
+          - metal/**
+          - kernels/**
+engine:
+  - changed-files:
+      - any-glob-to-any-file:
+          - engine/**
+          - moca
+          - nemotron-metal
+          - m5
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*.md"
+          - docs/**
+testing:
+  - changed-files:
+      - any-glob-to-any-file:
+          - tests/**
+          - eval/**
+          - cua-eval/**
+          - bench/**
+build:
+  - changed-files:
+      - any-glob-to-any-file:
+          - Makefile
+          - .github/**
+          - scripts/**

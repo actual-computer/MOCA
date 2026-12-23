@@ -1,0 +1,43 @@
+name: CI
+
+# Public CI for actual-computer/MOCA. GitHub-hosted runners only, no secrets, read-only token.
+# External fork PRs never trigger CI runners.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos:
+    if: >-
+      github.repository == 'actual-computer/MOCA' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == 'actual-computer/MOCA' ||
+       contains(fromJSON('["OWNER","MEMBER"]'), github.event.pull_request.author_association))
+    name: macos-arm64 (build + smoke)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Build (CPU + Metal)
+        run: make
+
+      - name: CLI smoke tests
+        run: make test-cli
+
+      - name: License verbatim check
+        run: make check-verbatim

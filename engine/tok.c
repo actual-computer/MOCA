@@ -1,5 +1,5 @@
 // Native text tokenizer, chat template and image preprocessing via Actual Computer's toks (third_party/toks,
-// Apache-2.0, pinned tag in HANDOFF.md). Replaces cua-eval's Python path (HF tokenizers + jinja + torch resize).
+// Apache-2.0, pinned in .gitmodules). Replaces cua-eval's Python path (HF tokenizers + jinja + torch resize).
 #include "tok.h"
 #include "../third_party/toks/include/toks.h"
 #include "../third_party/toks/include/toks_img.h"

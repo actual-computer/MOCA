@@ -1,7 +1,7 @@
 # NOTES-ACPP (X: actual-cpp comparison)
 
 Question: does Actual Computer's llama.cpp fork (github.com/actual-computer/actual-cpp, MIT, commit 80766f5) make this
-model faster on the M5 Max, or is it irrelevant next to our engine? Private aci-cpp has the same README and was not cloned.
+model faster on the M5 Max, or is it irrelevant next to our engine?
 
 Setup: built in ~/Repos/actual-cpp-bench (outside this repo), cmake `-DGGML_METAL=ON -DCMAKE_BUILD_TYPE=Release`.
 Model: the exact checkpoint exists as a GGUF, `unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF` NVFP4 (77.7 GB, arch
