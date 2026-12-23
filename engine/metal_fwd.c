@@ -628,6 +628,7 @@ static int decode_spec3(model *m, state *s, const int *ids, const float *phid, i
 int metal_decode(model *m, state *s, const int *ids, const float *hid, int T, int y, int n, int eos, int spec,
                  int *out, int ng, double *stats, void (*on_logits)(const float *, int, void *), void *ud) {
   double calls = 0, acc = 0;
+  nm5_mtl_counters_reset();
   if (getenv("NM5_PROFILE")) { G.am[0] = G.am[1] = 1000; memset(G.x, 0, (size_t)TMAX * m->H * 4); for (int i = 0; i < TMAX * m->H; i++) G.x[i] = 0.01f * ((i * 7) % 13 - 6); profile(m); exit(0); }
   if (spec && m->has_mtp && G.kdraft >= 3) ng = decode_spec3(m, s, ids, hid, T, y, n, eos, out, ng, &calls, &acc, on_logits, ud);
   else if (spec && m->has_mtp) ng = decode_spec(m, s, ids, hid, T, y, n, eos, out, ng, &calls, &acc, on_logits, ud);
@@ -637,10 +638,20 @@ int metal_decode(model *m, state *s, const int *ids, const float *hid, int T, in
   if (G.d3_off && getenv("NM5_DBG")) fprintf(stderr, "metal: adaptive depth switched to 1 draft %d times\n", G.d3_off);
   if (G.dchk) fprintf(stderr, "metal: draft shortlist argmax differs from full head in %.0f of %.0f drafts\n", G.dchk_bad, G.dchk_n);
   if (G.ovl && G.ovl_n) fprintf(stderr, "metal: verify rows share %.2f of %d experts per MoE layer (%.0f layer-steps)\n", G.ovl_sum / G.ovl_n, m->top_k, G.ovl_n);
+  if (getenv("NM5_SYNC")) { double c[4]; nm5_mtl_counters(c); fprintf(stderr, "metal sync: %.0f steps, %.2f commits/step, %.2f waits/step, GPU busy %.2f ms/step, GPU idle gap %.3f ms/step (%.1f%%)\n", calls, c[0] / calls, c[1] / calls, c[3] / calls, c[2] / calls, 100 * c[2] / (c[2] + c[3])); }
   if (getenv("NM5_DBG")) fprintf(stderr, "metal decode: %.0f steps, GPU %.2f ms/step\n", calls, G.gpu_ms / (calls > 0 ? calls : 1));
   if (G.ovf) fprintf(stderr, "metal: max |fp16 relu2 activation| = %g (fp16 max 65504)\n", G.ovf_max);
   return ng;
 }
 void metal_ovf_report(void) { if (G.ovf) fprintf(stderr, "metal: max |fp16 relu2 activation| = %g (fp16 max 65504)\n", G.ovf_max); }
 double metal_last_gpu_ms(void) { return nm5_mtl_last_gpu_ms(); }
+#else
+// CPU-only build (no METAL=1): g_metal is never set, this keeps model.c linking.
+#include "engine.h"
+#include <stdio.h>
+#include <stdlib.h>
+void metal_forward(model *m, const float *x, int T, int pos, float *hid, float *logits, int nlogits) {
+  (void)m; (void)x; (void)T; (void)pos; (void)hid; (void)logits; (void)nlogits;
+  fprintf(stderr, "metal_forward: built without METAL=1\n"); abort();
+}
 #endif

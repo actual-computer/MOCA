@@ -14,3 +14,9 @@ engine/test/results/p6/*.raw
 bench/membw/resident
 *.metallib
 *.o
+engine/build/
+engine/build-cpu/
+engine/m5
+engine/m5-cpu
+metal/build/
+engine/test/tiny/

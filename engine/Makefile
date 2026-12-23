@@ -4,41 +4,55 @@ CC = clang
 CFLAGS = -O2 -march=armv8.6-a+fp16+dotprod -Wall -Wno-unused-result -I../kernels/include -DHAVE_ASM_KERNELS $(EXTRA)
 ASFLAGS = -march=armv9-a+sme2 -I../kernels/include
 KS_ASM ?= gemv_nvfp4 gemv_fp8 gemv_bf16 ops ssm attn_sme gemm_sme bw
-KOBJ = $(patsubst %,build/k/%.o,$(KS_ASM)) build/k/quant_act.o build/k/nm5_mt.o
+KOBJ = $(patsubst %,$(B)/k/%.o,$(KS_ASM)) $(B)/k/quant_act.o $(B)/k/nm5_mt.o
 SRC = json.c ops.c model.c vision.c gen.c kernels_asm.c metal_fwd.c tok.c
 # toks (third_party/toks, Apache-2.0): text tokenizer + libtoks_img, built with its own Makefile
 TOKSD = ../third_party/toks
 TOKSLIB = $(TOKSD)/build/macos-arm64/libtoks.a $(TOKSD)/build/macos-arm64/libtoks_img.a
-OBJ = $(patsubst %.c,build/%.o,$(SRC))
+# METAL=1 (default) -> build/, m5.  METAL=0 (CPU-only) -> build-cpu/, m5-cpu. Separate object dirs so
+# flags never mix (objects don't track CFLAGS).
+METAL ?= 1
 ifeq ($(METAL),1)
 EXTRA += -DHAVE_METAL
 MLIB = ../metal/build/libnm5metal.a
 LIBS = $(MLIB) -framework Metal -framework Foundation
+B = build
+BIN = m5
+else
+B = build-cpu
+BIN = m5-cpu
 endif
+OBJ = $(patsubst %.c,$(B)/%.o,$(SRC))
 
-all: m5 build/test_tiny build/visbench build/tokcheck
-build/%.o: %.c engine.h | build
+all: $(BIN) $(B)/test_tiny $(B)/visbench $(B)/tokcheck
+# rebuild objects when CFLAGS change (stamp file holds the flags)
+$(B)/.flags: FORCE | $(B)/k
+	@echo '$(CFLAGS) $(ASFLAGS)' | cmp -s - $@ || echo '$(CFLAGS) $(ASFLAGS)' > $@
+FORCE:
+$(B)/%.o: %.c engine.h $(B)/.flags | $(B)/k
 	$(CC) $(CFLAGS) -c $< -o $@
-build/k/%.o: ../kernels/%.S | build
+$(B)/k/%.o: ../kernels/%.S $(B)/.flags | $(B)/k
 	$(CC) $(ASFLAGS) -c $< -o $@
-build/k/%.o: ../kernels/%.c | build
+$(B)/k/%.o: ../kernels/%.c $(B)/.flags | $(B)/k
 	$(CC) $(CFLAGS) -c $< -o $@
-m5: build/main.o $(OBJ) $(KOBJ) $(MLIB) $(TOKSLIB)
+$(BIN): $(B)/main.o $(OBJ) $(KOBJ) $(MLIB) $(TOKSLIB)
 	$(CC) $(CFLAGS) $(filter-out %.a,$^) -o $@ -lm $(LIBS) $(TOKSLIB)
+$(MLIB):
+	$(MAKE) -C ../metal
 $(TOKSLIB):
 	$(MAKE) -C $(TOKSD) $(patsubst $(TOKSD)/%,%,$(TOKSLIB))
-build/tokcheck: test/tokcheck.c build/tok.o $(TOKSLIB)
-	$(CC) $(CFLAGS) test/tokcheck.c build/tok.o -o $@ $(TOKSLIB)
-build/test_tiny: test/test_tiny.c $(OBJ) $(KOBJ) $(TOKSLIB)
+$(B)/tokcheck: test/tokcheck.c $(B)/tok.o $(TOKSLIB)
+	$(CC) $(CFLAGS) test/tokcheck.c $(B)/tok.o -o $@ $(TOKSLIB)
+$(B)/test_tiny: test/test_tiny.c $(OBJ) $(KOBJ) $(TOKSLIB)
 	$(CC) $(CFLAGS) $(filter-out %.a,$^) -o $@ -lm $(LIBS) $(TOKSLIB)
-build/visbench: test/visbench.c $(OBJ) $(KOBJ) $(MLIB) $(TOKSLIB)
+$(B)/visbench: test/visbench.c $(OBJ) $(KOBJ) $(MLIB) $(TOKSLIB)
 	$(CC) $(CFLAGS) $(filter-out %.a,$^) -o $@ -lm $(LIBS) $(TOKSLIB)
 test/tiny/model.bin:
 	uv run --python 3.13 --with torch --with "transformers>=5" --with numpy test/tiny_golden.py test/tiny
-test: build/test_tiny test/tiny/model.bin
-	./build/test_tiny test/tiny
-build:
-	mkdir -p build/k
+test: $(B)/test_tiny $(B)/tokcheck test/tiny/model.bin
+	./$(B)/test_tiny test/tiny
+$(B)/k:
+	mkdir -p $@
 clean:
-	trash build m5
-.PHONY: all test clean
+	trash build build-cpu m5 m5-cpu || true
+.PHONY: all test clean FORCE
