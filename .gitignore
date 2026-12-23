@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+models/
+cua-eval/data/
+cua-eval/out/
+cua-eval/build/
+engine/test/results/snap/
+engine/test/results/tmp/
+engine/test/results/p6/*.f32
+engine/test/results/p6/*.emb
+engine/test/results/p6/*.ids
+engine/test/results/p6/*.raw
+bench/membw/resident
+*.metallib
+*.o

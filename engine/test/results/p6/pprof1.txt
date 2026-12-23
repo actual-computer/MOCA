@@ -1,0 +1,9 @@
+gpulock: GPU utilization at start 35%
+pprof mamba   80 layers    1008.5 ms
+pprof moe     80 layers    1876.2 ms
+pprof attn    16 layers     224.0 ms
+{"engine":"m5","kernels":"metal","threads":18,"spec":0,"prompt_tokens":3353,"gen_tokens":1,"load_s":0.056,"vision_s":0.000,"prefill_tok_s":1004.34
+pprof mamba   80 layers    1307.4 ms
+pprof moe     80 layers    2220.7 ms
+pprof attn    16 layers     294.2 ms
+{"engine":"m5","kernels":"metal","threads":18,"spec":0,"prompt_tokens":3353,"gen_tokens":1,"load_s":0.051,"vision_s":4.599,"prefill_tok_s":843.24

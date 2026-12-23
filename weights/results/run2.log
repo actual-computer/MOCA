@@ -1,0 +1,12 @@
+  loaded layer 0 (0s)
+  loaded layer 8 (7s)
+Traceback (most recent call last):
+  File "/Users/s2/Repos/nemotron-m5/weights/eval_variants.py", line 300, in <module>
+    main()
+    ~~~~^^
+  File "/Users/s2/Repos/nemotron-m5/weights/eval_variants.py", line 279, in main
+    model = M.build("bf16")
+  File "/Users/s2/Repos/nemotron-m5/ref/mlx_nemotron.py", line 144, in build
+    mx.eval(q.weight, q.scales)
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^
+RuntimeError: [METAL] Command buffer execution failed: Insufficient Memory (00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory).

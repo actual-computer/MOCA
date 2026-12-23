@@ -1,0 +1,4 @@
+"Device Utilization %"=96 22% VTEncoderXPCServ(89307) | 18% WindowServer(413) | 18% VTDecoderXPCServ(41651)
+"Device Utilization %"=100 26% VTDecoderXPCServ(41651) | 22% WindowServer(413)
+"Device Utilization %"=92 48% VTDecoderXPCServ(41651) | 40% WindowServer(413) | 12% VTEncoderXPCServ(89307)
+"Device Utilization %"=96 45% VTEncoderXPCServ(89307) | 30% VTDecoderXPCServ(41651) | 23% WindowServer(413)

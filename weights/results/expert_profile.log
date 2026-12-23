@@ -1,0 +1,16 @@
+  loaded layer 0 (0s)
+  loaded layer 8 (1s)
+  loaded layer 16 (1s)
+  loaded layer 24 (3s)
+  loaded layer 32 (13s)
+  loaded layer 40 (21s)
+  loaded layer 48 (35s)
+  loaded layer 56 (62s)
+  loaded layer 64 (78s)
+  loaded layer 72 (104s)
+  loaded layer 80 (120s)
+  model ready in 160s, active mem 72.8 GB
+{"tokens": 3372, "moe_layers": 40, "never_used_per_layer_mean": 5.175, "never_used_min": 0, "never_used_max": 31, "experts_for_90pct_mass_mean": 297.55, "experts_for_99pct_mass_mean": 444.025}
+sample output: The user wants to open the file report.pdf. Looking at the screen, I can see report.pdf is listed in the main list of the Finder window. To open it, I should double-click on it.
+
+The file report.pdf is

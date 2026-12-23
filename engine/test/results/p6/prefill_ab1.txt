@@ -1,0 +1,21 @@
+gpulock: GPU utilization at start 0%
+== NM5_MOE_WL=0 NM5_PF_ATTN=0
+random3353 vs:0.000 tps:1082.20 ps:3.098 chunk_gpu_ms:3051
+random3353 vs:0.000 tps:687.82 ps:4.875 chunk_gpu_ms:4825
+random3353 vs:0.000 tps:674.12 ps:4.974 chunk_gpu_ms:4924
+desktop_187 vs:5.829 tps:635.53 ps:5.276 chunk_gpu_ms:5219
+desktop_187 vs:6.213 tps:647.67 ps:5.177 chunk_gpu_ms:5126
+desktop_187 vs:6.082 tps:624.56 ps:5.369 chunk_gpu_ms:5311
+mobile_472 vs:6.141 tps:621.85 ps:5.395 chunk_gpu_ms:5338
+mobile_472 vs:5.946 tps:606.65 ps:5.530 chunk_gpu_ms:5473
+mobile_472 vs:6.039 tps:601.06 ps:5.582 chunk_gpu_ms:5530
+== X=default
+random3353 vs:0.000 tps:701.89 ps:4.777 chunk_gpu_ms:4763
+random3353 vs:0.000 tps:712.47 ps:4.706 chunk_gpu_ms:4691
+random3353 vs:0.000 tps:682.96 ps:4.910 chunk_gpu_ms:4894
+desktop_187 vs:6.223 tps:658.19 ps:5.094 chunk_gpu_ms:5072
+desktop_187 vs:6.357 tps:679.32 ps:4.936 chunk_gpu_ms:4912
+desktop_187 vs:6.283 tps:676.67 ps:4.955 chunk_gpu_ms:4933
+mobile_472 vs:6.084 tps:674.47 ps:4.974 chunk_gpu_ms:4952
+mobile_472 vs:6.289 tps:663.50 ps:5.057 chunk_gpu_ms:5034
+mobile_472 vs:5.596 tps:662.21 ps:5.066 chunk_gpu_ms:5043
