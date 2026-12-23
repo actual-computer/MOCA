@@ -317,3 +317,36 @@ Findings:
 - ScreenSpot-v2 e2e not re-run: default vision is unchanged and the shipped prefill change is bit-exact, so 90.69% holds by
   construction; not re-measured.
 Tools: p6_vis.sh, p6_prefill.sh, p6_cmp.sh (logit KL vs reference env), p6_gate1.sh (gate on a prompt subset), p6_mkprompt.py.
+
+## Phase 8 (P: prefill + vision hillclimb)
+Commits bbc61ff (kernel), cc950b8 (host side; bbc61ff lost it to the shared git index). Tools: engine/test/p7_s2a.sh,
+p7_pf.sh, p7_table.sh (old = `NM5_PF_ATTN=0 NM5_SSM_CH=0 NM5_MOE_WL=64`).
+
+Idle re-measure (gpuwho 0% before/after, 3 interleaved reps, native `m5 --image png --prompt`, 1280x800, 1037 prompt
+tokens, 11 output tokens, --spec): **screenshot -> action 1.75 s** (vision 0.67 + prefill 0.86 + decode ~0.22),
+old prefill path 1.84-2.08 s. Phase 5's "1.1-1.2 s" summed vision 0.30-0.55 s and prefill 0.65 s from small ScreenSpot
+images and left out decode; it was never a 1280x800 figure. <1 s is not reachable with the current kernels: vision
+alone is 0.67 s at the 1e-4 parity bound and prefill is MoE-compute bound (530 ms of 0.82 s).
+
+| metric | before | after | conditions |
+|---|---|---|---|
+| prefill 1280x800 screenshot prompt (1037 tok) | 918-1091 tok/s | 1206-1257 tok/s | idle, p7_s2a/p7_pf |
+| prefill random 3353 | 1162 (best, contended) / 1160 (X idle) | 1340 idle; 1314 contended | p7_table, ssm runs |
+| prefill desktop_187 (3353 tok) | 1012 best | 1028 best | contended 31% (WindowServer 17%, VTDecoder 13%) |
+| scan GPU (3353 tok, NM5_DBG chunk sums, min of 3) | 3728 ms | 3384 ms (skip-scan ceiling 3228) | |
+| attention (pprof, 3353) | ~295 ms | 156 ms | |
+| MoE (pprof, 1k screenshot) | 559 ms | 530 ms (32-row blocks, bit-exact) | |
+| gate CONTRACT v1.1 | 98.72% / 0.00054 | **98.86% / KL 0.00048, pass** | eval_real.sh p7final |
+| ScreenSpot-v2 204 native | 90.69% (185) | 90.20% (184) | one flip, below |
+
+Findings:
+- NM5_PF_ATTN "bug": none. `NM5_PFCHK=1` compares the tensor-op output to per-row attention every attention layer:
+  max |diff| 1.2e-4..7.8e-3 = 1 half ulp of outputs up to ~8, on every layer and tile size. The phase-6 failure was the
+  half Q/P variant on p04 (a near-tie prompt that moves KL ~0.0013 under any rounding change, e.g. the scan change
+  alone). kfp_16_64_4 (fp32 Q.K, fp32 P) passes the gate; now default.
+- Mamba scan: per-channel simdgroups re-read B/C (1 KiB) per channel per token. 8 channels per simdgroup
+  (`mamba_ssm_rows_c8`, pipelined loads) recovers ~70% of the skip-scan ceiling. A chunked SSD kernel would chase the
+  last ~150 ms per 3.3k tokens; not ported (no actual-cpp code used, so no NOTICE entry).
+- ScreenSpot flip desktop_104: the new run emits `click(x=0.024, y=0.077)` (the right spot; old run answered (30, 78))
+  and the parser reads it as (24, 2023) -> miss. Grounding unchanged; scorer format coverage, not accuracy.
+- Vision unchanged (0.65-0.67 s at 1280x800, parity path); no vision kernel changed this phase.
