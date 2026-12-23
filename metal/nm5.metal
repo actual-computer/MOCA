@@ -654,6 +654,52 @@ kernel void mamba_ssm_rows(device const float4 *Sin [[buffer(0)]], device float4
   Sout[si] = s;
 }
 
+// P: prefill variant of mamba_ssm_rows: one simdgroup owns CH consecutive channels of one head, so B/C/dt are
+// read once per CH channels (the per-channel kernel re-reads 1 KiB of B/C per channel per token; that, not math, was
+// the cost). Same math per channel; not bit-exact (compiler contracts differently): gate KL 0.00048, pass.
+template <int CH>
+kernel void mamba_ssm_rows_c(device const float4 *Sin [[buffer(0)]], device float4 *Sout [[buffer(1)]],
+                             device float4 *Sck [[buffer(2)]], device const float *xbc [[buffer(3)]],
+                             device const float *dts [[buffer(4)]], device const float *A [[buffer(5)]],
+                             device const float *Dp [[buffer(6)]], device const float *zx [[buffer(7)]],
+                             device float *y [[buffer(8)]], constant SsmP &p [[buffer(9)]], device float4 *Sck2 [[buffer(10)]],
+                             uint gid [[simdgroup_index_in_threadgroup]], uint tgi [[threadgroup_position_in_grid]],
+                             uint nsg [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  uint NH = p.NH, HD = p.HD, G = p.G, MI = NH * HD;
+  uint hp0 = (tgi * nsg + gid) * CH;
+  if (hp0 >= MI) return;
+  uint h = hp0 / HD, g = h / (NH / G);
+  float4 s[CH];
+  for (int c = 0; c < CH; c++) s[c] = Sin[(ulong)(hp0 + c) * 32 + lane];
+  float Ah = A[h], Dh = Dp[h];
+  // software pipelined: step t+1's inputs are loaded before step t's dependent chain
+  device const float *xr = xbc;
+  float dtn = dts[h], xn = lane < CH ? xr[hp0 + lane] : 0.f, zn = lane < CH ? zx[hp0 + lane] : 0.f;
+  float4 Bn = ((device const float4 *)(xr + MI + g * 128))[lane], Cn = ((device const float4 *)(xr + MI + G * 128 + g * 128))[lane];
+  for (uint t = 0; t < p.T; t++) {
+    float dt = dtn, xl = xn, zl = zn, out = 0.f; float4 B = Bn, C = Cn;
+    if (t + 1 < p.T) {
+      xr = xbc + (t + 1) * p.CD; dtn = dts[(t + 1) * NH + h];
+      xn = lane < CH ? xr[hp0 + lane] : 0.f; zn = lane < CH ? zx[(t + 1) * p.IP + hp0 + lane] : 0.f;
+      Bn = ((device const float4 *)(xr + MI + g * 128))[lane]; Cn = ((device const float4 *)(xr + MI + G * 128 + g * 128))[lane];
+    }
+    float dA = exp(dt * Ah);
+    for (int c = 0; c < CH; c++) {
+      float x = simd_broadcast(xl, c);
+      s[c] = s[c] * dA + (dt * x) * B;
+      float acc = simd_sum(dot(s[c], C));
+      if (lane == (uint)c) out = acc + Dh * x;
+    }
+    if (lane < CH) y[t * MI + hp0 + lane] = out * (zl / (1.0f + exp(-zl)));
+    if (t == p.ck) for (int c = 0; c < CH; c++) Sck[(ulong)(hp0 + c) * 32 + lane] = s[c];
+    if (t == p.ck2) for (int c = 0; c < CH; c++) Sck2[(ulong)(hp0 + c) * 32 + lane] = s[c];
+  }
+  for (int c = 0; c < CH; c++) Sout[(ulong)(hp0 + c) * 32 + lane] = s[c];
+}
+#define SSMC(n) template [[host_name("mamba_ssm_rows_c" #n)]] kernel void mamba_ssm_rows_c<n>(device const float4 *, device float4 *, device float4 *, \
+  device const float *, device const float *, device const float *, device const float *, device const float *, device float *, constant SsmP &, device float4 *, uint, uint, uint, uint);
+SSMC(4) SSMC(8) SSMC(16)
+
 // KV append T rows at t0..t0+T-1; k/v rows [T][NKV*128]. grid T*NKV*128.
 kernel void kv_append_rows(device const float *k [[buffer(0)]], device const float *v [[buffer(1)]],
                            device half *Kc [[buffer(2)]], device half *Vc [[buffer(3)]],
@@ -877,13 +923,6 @@ kernel void moe_union(device const ulong2 *tab [[buffer(0)]], device const float
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   uint U = Us;
-  if (p.exact && i < N) {   // row m = i / k, slot j = i % k: union index of ids[i] = rank of its first occurrence
-    uint fj = i; for (uint j = 0; j < i; j++) if (ids[j] == ids[i]) { fj = j; break; }
-    uint u = 0; for (uint j = 0; j < fj; j++) u += first[j];
-    uint m = i / p.k, j = i % p.k, e = ids[i];
-    dsegs[i] = NvSeg{tab[e].y + p.boff, u * M * p.I + m * p.I, p.I / 64, gs[e].y * wt[m * 64 + j], 0u};
-    if (j == 0) dgrps[m] = NvGrp{i, i + p.k, m * p.L, p.dense >> 8};
-  }
   if (i < N && i >= U) grps[i] = NvGrp{0u, 0u, 0u, 0u};
   uint per = (U + p.P - 1) / p.P;   // down split into P partial groups -> partial outputs [P][T][L]
   if (i < p.P) {
@@ -930,6 +969,13 @@ kernel void draft_shortlist(device const float *approx [[buffer(0)]], device con
     uint c = simd_min(key == m ? n : 0xffffffffu);
     if (lane == 0) { bv[sg] = m; bi[sg] = c; }
     threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (p.exact && i < N) {   // row m = i / k, slot j = i % k: union index of ids[i] = rank of its first occurrence
+    uint fj = i; for (uint j = 0; j < i; j++) if (ids[j] == ids[i]) { fj = j; break; }
+    uint u = 0; for (uint j = 0; j < fj; j++) u += first[j];
+    uint m = i / p.k, j = i % p.k, e = ids[i];
+    dsegs[i] = NvSeg{tab[e].y + p.boff, u * M * p.I + m * p.I, p.I / 64, gs[e].y * wt[m * 64 + j], 0u};
+    if (j == 0) dgrps[m] = NvGrp{i, i + p.k, m * p.L, p.dense >> 8};
+  }
     if (tid == 0) {
       float b = -INFINITY; uint ix = 0xffffffffu;
       for (uint i = 0; i < 32; i++) if (bv[i] > b || (bv[i] == b && bi[i] < ix)) { b = bv[i]; ix = bi[i]; }
