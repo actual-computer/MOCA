@@ -114,16 +114,16 @@ void nm5_mtl_begin(void) {
   argside ^= 1; argoff = argside ? ARGSZ / 2 : 0; npr = npw = nor = now_ = 0;
 }
 static id<MTLCommandBuffer> inflight[8]; static int nin;
-void *nm5_mtl_commit(void) {
-  [enc endEncoding];
-  [cb commit];
 // D2: per-run counters: commits, CPU waits, and GPU idle gaps between consecutive command buffers
 // (GPUStartTime(i) - GPUEndTime(i-1), only counted when positive: the submission/sync bubble).
 static double cnt_commit, cnt_wait, gap_ms, gpu_busy_ms, prev_end;
 void nm5_mtl_counters(double *c) { c[0] = cnt_commit; c[1] = cnt_wait; c[2] = gap_ms; c[3] = gpu_busy_ms; }
 void nm5_mtl_counters_reset(void) { cnt_commit = cnt_wait = gap_ms = gpu_busy_ms = 0; prev_end = 0; }
-  id<MTLCommandBuffer> c = cb; enc = nil; cb = nil;
+void *nm5_mtl_commit(void) {
   cnt_commit++;
+  [enc endEncoding];
+  [cb commit];
+  id<MTLCommandBuffer> c = cb; enc = nil; cb = nil;
   for (int i = 0; i < 8; i++) { int j = (nin + i) & 7; if (!inflight[j]) { inflight[j] = c; nin = j + 1; break; } }
   return (__bridge void *)c;
 }
@@ -132,12 +132,12 @@ void nm5_mtl_wait(void *h) {
   [c waitUntilCompleted];
   if (c.error) fprintf(stderr, "metal: %s\n", c.error.localizedDescription.UTF8String);
   last_ms = (c.GPUEndTime - c.GPUStartTime) * 1e3;
-  for (int i = 0; i < 8; i++) if (inflight[i] == c) inflight[i] = nil;
-}
-void nm5_mtl_end(void) { nm5_mtl_wait(nm5_mtl_commit()); }
   cnt_wait++; gpu_busy_ms += last_ms;
   if (prev_end > 0 && c.GPUStartTime > prev_end) gap_ms += (c.GPUStartTime - prev_end) * 1e3;
   if (c.GPUEndTime > prev_end) prev_end = c.GPUEndTime;
+  for (int i = 0; i < 8; i++) if (inflight[i] == c) inflight[i] = nil;
+}
+void nm5_mtl_end(void) { nm5_mtl_wait(nm5_mtl_commit()); }
 // Encode now, commit later (speculative encoding while the GPU runs the previous step).
 static id<MTLCommandBuffer> pending[4];
 void *nm5_mtl_close(void) {
@@ -149,10 +149,10 @@ void *nm5_mtl_close(void) {
 static void unpend(id<MTLCommandBuffer> c) { for (int i = 0; i < 4; i++) if (pending[i] == c) pending[i] = nil; }
 void nm5_mtl_submit(void *h) {
   id<MTLCommandBuffer> c = (__bridge id<MTLCommandBuffer>)h;
+  cnt_commit++;
   [c commit];
   for (int i = 0; i < 8; i++) { int j = (nin + i) & 7; if (!inflight[j]) { inflight[j] = c; nin = j + 1; break; } }
   unpend(c);
-  cnt_commit++;
 }
 void nm5_mtl_drop(void *h) { unpend((__bridge id<MTLCommandBuffer>)h); }
 double nm5_mtl_last_gpu_ms(void) { return last_ms; }
@@ -458,24 +458,24 @@ void nm5_mtl_moe_rows(const void *wbase, size_t wspan, const uint64_t *tab, cons
   int M = T <= 2 ? 2 : T <= 4 ? 4 : T <= 8 ? 8 : 16, N = T * k;
   NSUInteger wo, so, go, co;
   id<MTLBuffer> wb = res_span((uintptr_t)wbase, (uintptr_t)wbase + wspan, &wo);
+  static int exact = -1; if (exact < 0) exact = getenv("NM5_MOE_EXACT") ? atoi(getenv("NM5_MOE_EXACT")) : 1;   // D2
+  NSUInteger dso, dgo;
   argalloc(24 * 2 * N, &so); argalloc(16 * (N + MOE_P), &go); argalloc(4 * 2 * N * M, &co);
   argalloc(24 * N, &dso); argalloc(16 * T, &dgo);
   rd(tab, (size_t)E * 16); rd(gs, (size_t)E * 8); rd(idx, T * 256); rd(wt, T * 256); wr(argmem + so, dgo + 16 * T - so); op();
   [enc setComputePipelineState:P_union];
   setb(tab, 0); setb(gs, 1); setb(idx, 2); setb(wt, 3);
   [enc setBuffer:argbuf offset:so atIndex:4]; [enc setBuffer:argbuf offset:go atIndex:5]; [enc setBuffer:argbuf offset:co atIndex:6];
-  static int exact = -1; if (exact < 0) exact = getenv("NM5_MOE_EXACT") ? atoi(getenv("NM5_MOE_EXACT")) : 1;   // D2
-  NSUInteger dso, dgo;
   static int dense = -1; if (dense < 0) dense = getenv("NM5_UNION_DENSE") != NULL;   // phase 5: sparse union by default
   struct { uint32_t k, I, L, T, M, P, dense, exact; uint64_t boff; } p = {(uint32_t)k, (uint32_t)I, (uint32_t)L, (uint32_t)T, (uint32_t)M, (uint32_t)MOE_P,
     (uint32_t)dense | ((flags & NM5_ACCUM) ? 4u << 8 : 0u), (uint32_t)exact, (uint64_t)wo};
   [enc setBytes:&p length:sizeof p atIndex:7];
+  [enc setBuffer:argbuf offset:dso atIndex:8]; [enc setBuffer:argbuf offset:dgo atIndex:9];
   [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake((N + 31) / 32 * 32 > 32 ? (N + 31) / 32 * 32 : 32, 1, 1)];
   NSUInteger xo, ho, yo;
   // up: N groups (U used), relu2 -> half h[u][m][I]
   size_t hsz = (size_t)N * M * I * 2;
   rd(argmem + so, co - so + 8 * N * M); rd(xh, (size_t)T * L * 2); wr(hbuf, hsz); op();
-  [enc setBuffer:argbuf offset:dso atIndex:8]; [enc setBuffer:argbuf offset:dgo atIndex:9];
   [enc setComputePipelineState:P_segm[M]];
   [enc setBuffer:wb offset:0 atIndex:0];
   id<MTLBuffer> xb = res(xh, &xo); [enc setBuffer:xb offset:xo atIndex:1];
@@ -485,15 +485,15 @@ void nm5_mtl_moe_rows(const void *wbase, size_t wspan, const uint64_t *tab, cons
   static int skipu = -1, skipd = -1; if (skipu < 0) { skipu = getenv("NM5_U_SKIPUP") != NULL; skipd = getenv("NM5_U_SKIPDOWN") != NULL; }
   if (!skipu) [enc dispatchThreadgroups:MTLSizeMake(I / 16, N, 1) threadsPerThreadgroup:MTLSizeMake(32 * NV_SG, 1, 1)];
   if (skipd) return;
+  if (exact) {   // per-row down in T=1 slot order (bit-identical to greedy); duplicates re-read (mostly cache hits)
+    nv_run(wb, dso, dgo, L / 16, T, hbuf, hsz, y, (size_t)T * L * 4, flags & NM5_ACCUM);
+    return;
+  }
   // down: groups N..N+P-1 each sum a range of the U segments into a partial output; then reduce
   size_t psz = (size_t)MOE_P * T * L * 4;
   rd(hbuf, hsz); wr(moe_part, psz); op();
   static int flat = -1; if (flat < 0) flat = getenv("NM5_UNION_FLAT") != NULL;   // measured no faster, rounds differently
   if (flat) [enc setComputePipelineState:P_segf[M]];
-  if (exact) {   // per-row down in T=1 slot order (bit-identical to greedy); duplicates re-read (mostly cache hits)
-    nv_run(wb, dso, dgo, L / 16, T, hbuf, hsz, y, (size_t)T * L * 4, flags & NM5_ACCUM);
-    return;
-  }
   [enc setBuffer:hb offset:ho atIndex:1];
   NSUInteger po; id<MTLBuffer> pb = res(moe_part, &po); [enc setBuffer:pb offset:po atIndex:2]; [enc setBuffer:pb offset:po atIndex:3];
   [enc setBuffer:argbuf offset:go + 16 * N atIndex:5];

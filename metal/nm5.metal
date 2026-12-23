@@ -877,6 +877,13 @@ kernel void moe_union(device const ulong2 *tab [[buffer(0)]], device const float
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
   uint U = Us;
+  if (p.exact && i < N) {   // row m = i / k, slot j = i % k: union index of ids[i] = rank of its first occurrence
+    uint fj = i; for (uint j = 0; j < i; j++) if (ids[j] == ids[i]) { fj = j; break; }
+    uint u = 0; for (uint j = 0; j < fj; j++) u += first[j];
+    uint m = i / p.k, j = i % p.k, e = ids[i];
+    dsegs[i] = NvSeg{tab[e].y + p.boff, u * M * p.I + m * p.I, p.I / 64, gs[e].y * wt[m * 64 + j], 0u};
+    if (j == 0) dgrps[m] = NvGrp{i, i + p.k, m * p.L, p.dense >> 8};
+  }
   if (i < N && i >= U) grps[i] = NvGrp{0u, 0u, 0u, 0u};
   uint per = (U + p.P - 1) / p.P;   // down split into P partial groups -> partial outputs [P][T][L]
   if (i < p.P) {
@@ -923,13 +930,6 @@ kernel void draft_shortlist(device const float *approx [[buffer(0)]], device con
     uint c = simd_min(key == m ? n : 0xffffffffu);
     if (lane == 0) { bv[sg] = m; bi[sg] = c; }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-  if (p.exact && i < N) {   // row m = i / k, slot j = i % k: union index of ids[i] = rank of its first occurrence
-    uint fj = i; for (uint j = 0; j < i; j++) if (ids[j] == ids[i]) { fj = j; break; }
-    uint u = 0; for (uint j = 0; j < fj; j++) u += first[j];
-    uint m = i / p.k, j = i % p.k, e = ids[i];
-    dsegs[i] = NvSeg{tab[e].y + p.boff, u * M * p.I + m * p.I, p.I / 64, gs[e].y * wt[m * 64 + j], 0u};
-    if (j == 0) dgrps[m] = NvGrp{i, i + p.k, m * p.L, p.dense >> 8};
-  }
     if (tid == 0) {
       float b = -INFINITY; uint ix = 0xffffffffu;
       for (uint i = 0; i < 32; i++) if (bv[i] > b || (bv[i] == b && bi[i] < ix)) { b = bv[i]; ix = bi[i]; }
