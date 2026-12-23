@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""nemotron-metal: pull | run | serve | check for NVIDIA Nemotron 3.5 Super VL (NVFP4) on Apple M5 Max.
+
+  nemotron-metal check                      hardware check (M5-class Apple GPU, >= 128 GB) and file status
+  nemotron-metal pull                       download the NVIDIA checkpoint from Hugging Face and repack it
+  nemotron-metal run "prompt" [--image shot.png] [--n 512] [--think] [--system S] [--no-spec]
+  nemotron-metal serve [--host 127.0.0.1] [--port 8080]    OpenAI-compatible /v1/chat/completions
+  nemotron-metal --model ... (any engine flag)              passthrough to the engine binary (alias: m5)
+
+Paths: $NEMOTRON_METAL_MODELS (default <repo>/models) holds nemotron-nvfp4/ (HF checkpoint) and packed/ (engine
+format). Stdlib only (Python >= 3.9). Set NEMOTRON_METAL_SKIP_HWCHECK=1 to bypass the hardware check.
+"""
+import base64, json, os, re, shutil, subprocess, sys, tempfile, threading, time, uuid
+
+ROOT = os.path.dirname(os.path.realpath(__file__))
+ENGINE = os.path.join(ROOT, "engine", "m5")
+MODELS = os.environ.get("NEMOTRON_METAL_MODELS", os.path.join(ROOT, "models"))
+HF_REPO = os.environ.get("NEMOTRON_METAL_HF_REPO", "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4")
+HF_DIR = os.path.join(MODELS, "nemotron-nvfp4")
+PACKED = os.path.join(MODELS, "packed")
+MODEL_ID = "nemotron-3.5-super-vl-nvfp4"
+MIN_MEM = 128 * 2**30
+
+
+def die(msg, code=1):
+    print(f"nemotron-metal: {msg}", file=sys.stderr); sys.exit(code)
+
+
+def sysctl(k):
+    try: return subprocess.run(["sysctl", "-n", k], capture_output=True, text=True).stdout.strip()
+    except OSError: return ""
+
+
+def hw_check(quiet=False):
+    """Refuse cleanly unless this is an Apple M5-class (or newer) chip with >= 128 GB unified memory."""
+    if os.environ.get("NEMOTRON_METAL_SKIP_HWCHECK") == "1": return True
+    brand, mem = sysctl("machdep.cpu.brand_string"), int(sysctl("hw.memsize") or 0)
+    m = re.search(r"Apple M(\d+)", brand)
+    problems = []
+    if sys.platform != "darwin" or not m: problems.append(f"needs an Apple silicon Mac (found: {brand or sys.platform})")
+    elif int(m.group(1)) < 5: problems.append(f"needs an M5-class chip or newer (found: {brand}); kernels use M5 GPU features")
+    if mem < MIN_MEM: problems.append(f"needs >= 128 GB unified memory (found: {mem / 2**30:.0f} GB); the model alone is ~75 GB")
+    if problems:
+        die("unsupported hardware: " + "; ".join(problems) + ". Set NEMOTRON_METAL_SKIP_HWCHECK=1 to try anyway.", 3)
+    if not quiet: print(f"hardware ok: {brand}, {mem / 2**30:.0f} GB")
+    return True
+
+
+def need_engine():
+    if not os.access(ENGINE, os.X_OK): die(f"engine not built ({ENGINE}); run `make` in {ROOT}")
+
+
+def need_model():
+    if not os.path.exists(os.path.join(PACKED, "model.bin")) or not os.path.exists(os.path.join(PACKED, "model.bin.manifest.json")):
+        die(f"no packed model in {PACKED}; run `nemotron-metal pull`")
+    if not os.path.exists(os.path.join(HF_DIR, "tokenizer.json")):
+        die(f"no tokenizer.json in {HF_DIR}; run `nemotron-metal pull`")
+
+
+def engine_env():
+    e = dict(os.environ); e.setdefault("NM5_BACKEND", "metal"); e.setdefault("NM5_HF_DIR", HF_DIR); return e
+
+
+def engine_args(prompt, system=None, image=None, n=1024, temp=0.0, top_p=1.0, think=False, spec=True, bench=False):
+    a = [ENGINE, "--model", PACKED, "--hf-dir", HF_DIR, "--prompt", prompt, "--n", str(int(n))]
+    if system: a += ["--system", system]
+    if image: a += ["--image", image]
+    if think: a += ["--think"]
+    if temp and temp > 0: a += ["--temp", str(temp), "--top-p", str(top_p)]
+    elif spec: a += ["--spec"]
+    if bench: a += ["--bench"]
+    return a
+
+
+# ---------------------------------------------------------------- check / pull
+def cmd_check(_):
+    hw_check()
+    print("engine:", "ok" if os.access(ENGINE, os.X_OK) else "missing (run make)")
+    for p in [os.path.join(HF_DIR, "tokenizer.json"), os.path.join(PACKED, "model.bin")]:
+        print(f"{p}: {'ok' if os.path.exists(p) else 'missing (run nemotron-metal pull)'}")
+
+
+def cmd_pull(argv):
+    hw_check(quiet=True)
+    uv = shutil.which("uv") or die("`uv` not found: install it (https://docs.astral.sh/uv/) and retry")
+    free = shutil.disk_usage(os.path.dirname(MODELS) if not os.path.exists(MODELS) else MODELS).free
+    have_hf = os.path.exists(os.path.join(HF_DIR, "model.safetensors.index.json"))
+    if free < (80 if have_hf else 160) * 1e9:
+        print(f"warning: {free / 1e9:.0f} GB free; the checkpoint (~71 GB) plus packed copy (~75 GB) need ~150 GB", file=sys.stderr)
+    os.makedirs(HF_DIR, exist_ok=True); os.makedirs(PACKED, exist_ok=True)
+    print(f"downloading {HF_REPO} -> {HF_DIR} (resumable; set HF_TOKEN if the repo is gated)", flush=True)
+    r = subprocess.run([uv, "run", "--python", "3.13", "--with", "huggingface_hub[hf_transfer]>=0.34", "hf", "download",
+                        HF_REPO, "--local-dir", HF_DIR], env={**os.environ, "HF_HUB_ENABLE_HF_TRANSFER": "1"})
+    if r.returncode: die("download failed (accepted the model license on huggingface.co? HF_TOKEN set?)")
+    out = os.path.join(PACKED, "model.bin")
+    print(f"repacking -> {out} (~10 min, resumable)", flush=True)
+    conv = [uv, "run", "--python", "3.13", "--with", "numpy", os.path.join(ROOT, "weights", "convert.py")]
+    if subprocess.run(conv + ["convert", HF_DIR, out]).returncode: die("convert failed")
+    if subprocess.run(conv + ["verify", HF_DIR, out, "200"]).returncode: die("verify failed")
+    shutil.copy(os.path.join(HF_DIR, "config.json"), os.path.join(PACKED, "config.json"))
+    print("done. try: nemotron-metal run \"Hello\"")
+
+
+# ---------------------------------------------------------------- run
+def cmd_run(argv):
+    import argparse
+    p = argparse.ArgumentParser(prog="nemotron-metal run")
+    p.add_argument("prompt"); p.add_argument("--image"); p.add_argument("--system"); p.add_argument("--n", type=int, default=1024)
+    p.add_argument("--temp", type=float, default=0.0); p.add_argument("--top-p", type=float, default=1.0)
+    p.add_argument("--think", action="store_true"); p.add_argument("--no-spec", action="store_true"); p.add_argument("--bench", action="store_true")
+    a = p.parse_args(argv)
+    hw_check(quiet=True); need_engine(); need_model()
+    os.execve(ENGINE, engine_args(a.prompt, a.system, a.image, a.n, a.temp, a.top_p, a.think, not a.no_spec, a.bench), engine_env())
+
+
+# ---------------------------------------------------------------- serve (OpenAI-compatible, single stream)
+def _text(content):
+    if isinstance(content, str): return content, []
+    texts, images = [], []
+    for part in content or []:
+        t = part.get("type")
+        if t == "text": texts.append(part.get("text", ""))
+        elif t == "image_url":
+            u = part.get("image_url"); u = u.get("url") if isinstance(u, dict) else u
+            images.append(u or "")
+    return "\n".join(texts), images
+
+
+def flatten(messages):
+    """The engine renders one system + one user turn (toks chat template). Earlier turns are folded into the user
+    text as a transcript; only one image per request (the last one supplied)."""
+    system, convo, images = [], [], []
+    for m in messages:
+        txt, imgs = _text(m.get("content")); images += imgs
+        if m.get("role") in ("system", "developer"): system.append(txt)
+        else: convo.append((m.get("role", "user"), txt))
+    if not convo or convo[-1][0] != "user": raise ValueError("last message must be from the user")
+    if len(convo) == 1: user = convo[0][1]
+    else: user = "\n\n".join(f"[{r}]\n{t}" for r, t in convo[:-1]) + "\n\n[user]\n" + convo[-1][1]
+    return ("\n\n".join(system) or None), user, (images[-1] if images else None)
+
+
+STOPS = ("<|im_end|>", "<|endoftext|>", "</s>")
+HOLD = max(map(len, STOPS)) + 1
+
+
+def clean(t, final=False):
+    """Engine text -> answer: cut at the first end-of-turn marker the detokenizer emits; drop the engine's final newline."""
+    for s in STOPS:
+        i = t.find(s)
+        if i >= 0: t = t[:i]
+    return t.rstrip("\n") if final else t
+
+
+def decode_image(url, d):
+    m = re.match(r"data:image/(png|jpeg|jpg|gif|webp);base64,(.*)$", url, re.S)
+    if not m: raise ValueError("image_url must be a data: URL (base64 PNG/JPEG); remote URLs are not fetched")
+    path = os.path.join(d, "image." + ("jpg" if m.group(1) == "jpeg" else m.group(1)))
+    with open(path, "wb") as f: f.write(base64.b64decode(m.group(2)))
+    return path
+
+
+def cmd_serve(argv):
+    import argparse
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    p = argparse.ArgumentParser(prog="nemotron-metal serve")
+    p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--max-tokens", type=int, default=1024, help="default when the request omits max_tokens")
+    a = p.parse_args(argv)
+    hw_check(quiet=True); need_engine(); need_model()
+    gpu = threading.Lock()   # single stream: requests run one at a time, others wait
+
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def log_message(self, fmt, *args): sys.stderr.write("serve: " + fmt % args + "\n")
+        def _json(self, code, obj):
+            b = json.dumps(obj).encode(); self.send_response(code)
+            self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b)))
+            self.end_headers(); self.wfile.write(b)
+        def _err(self, code, msg, typ="invalid_request_error"): self._json(code, {"error": {"message": msg, "type": typ}})
+        def do_GET(self):
+            if self.path.rstrip("/") in ("/v1/models", "/models"):
+                return self._json(200, {"object": "list", "data": [{"id": MODEL_ID, "object": "model", "owned_by": "local"}]})
+            if self.path.rstrip("/") in ("/health", "/healthz"): return self._json(200, {"ok": True})
+            self._err(404, "not found")
+        def do_POST(self):
+            if self.path.rstrip("/") not in ("/v1/chat/completions", "/chat/completions"): return self._err(404, "not found")
+            try:
+                req = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                system, user, img = flatten(req.get("messages") or [])
+            except (ValueError, json.JSONDecodeError) as e: return self._err(400, str(e))
+            n = int(req.get("max_completion_tokens") or req.get("max_tokens") or a.max_tokens)
+            temp = float(req.get("temperature") or 0.0); top_p = float(req.get("top_p") or 1.0)
+            think = bool(req.get("think") or (req.get("chat_template_kwargs") or {}).get("enable_thinking"))
+            stream = bool(req.get("stream")); rid = "chatcmpl-" + uuid.uuid4().hex[:24]; created = int(time.time())
+            with tempfile.TemporaryDirectory() as td, gpu:
+                try: ipath = decode_image(img, td) if img else None
+                except (ValueError, base64.binascii.Error) as e: return self._err(400, str(e))
+                proc = subprocess.Popen(engine_args(user, system, ipath, n, temp, top_p, think, True, True), env=engine_env(),
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                errbuf = []; et = threading.Thread(target=lambda: errbuf.append(proc.stderr.read()), daemon=True); et.start()
+                chunk = lambda delta, fin=None: {"id": rid, "object": "chat.completion.chunk", "created": created, "model": MODEL_ID,
+                                                 "choices": [{"index": 0, "delta": delta, "finish_reason": fin}]}
+                if stream:
+                    self.send_response(200); self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-cache"); self.send_header("Connection", "close"); self.end_headers()
+                    self.close_connection = True
+                    sse = lambda o: (self.wfile.write(b"data: " + json.dumps(o).encode() + b"\n\n"), self.wfile.flush())
+                    sse(chunk({"role": "assistant", "content": ""}))
+                raw, text, sent = b"", "", 0   # forward engine stdout as it arrives; hold back a possible stop marker
+                while True:
+                    b = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(4096)
+                    if not b: break
+                    raw += b; text = clean(raw.decode("utf-8", "ignore"))
+                    safe = max(sent, len(text) - HOLD)
+                    if stream and safe > sent:
+                        try: sse(chunk({"content": text[sent:safe]})); sent = safe
+                        except BrokenPipeError: proc.kill(); break
+                rc = proc.wait(); et.join()
+                text = clean(raw.decode("utf-8", "replace"), final=True)
+                tail = text[sent:]
+                stats = {}
+                for line in (errbuf[0] if errbuf else b"").decode("utf-8", "replace").splitlines():
+                    if line.startswith("{\"engine\""):
+                        try: stats = json.loads(line)
+                        except json.JSONDecodeError: pass
+                if rc:
+                    msg = (errbuf[0] if errbuf else b"").decode("utf-8", "replace").strip()[-500:] or f"engine exited {rc}"
+                    if stream:
+                        try: sse({"error": {"message": msg, "type": "engine_error"}}); self.wfile.write(b"data: [DONE]\n\n")
+                        except BrokenPipeError: pass
+                        return
+                    return self._err(500, msg, "engine_error")
+                gen = int(stats.get("gen_tokens", 0)); fin = "length" if gen >= n else "stop"
+                usage = {"prompt_tokens": int(stats.get("prompt_tokens", 0)), "completion_tokens": gen,
+                         "total_tokens": int(stats.get("prompt_tokens", 0)) + gen}
+                if stream:
+                    try:
+                        if tail: sse(chunk({"content": tail}))
+                        sse({**chunk({}, fin), "usage": usage}); self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
+                    except BrokenPipeError: pass
+                    return
+                self._json(200, {"id": rid, "object": "chat.completion", "created": created, "model": MODEL_ID,
+                                 "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": fin}],
+                                 "usage": usage, "timings": {k: stats[k] for k in ("vision_s", "prefill_s", "decode_tok_s", "e2e_s") if k in stats}})
+
+    srv = ThreadingHTTPServer((a.host, a.port), H)
+    print(f"nemotron-metal: serving {MODEL_ID} on http://{a.host}:{a.port}/v1 (one request at a time)", flush=True)
+    try: srv.serve_forever()
+    except KeyboardInterrupt: pass
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv or argv[0] in ("-h", "--help", "help"): print(__doc__.strip()); return
+    if argv[0].startswith("--"):   # engine passthrough (`m5 --model ...`)
+        need_engine(); os.execv(ENGINE, [ENGINE] + argv)
+    cmds = {"check": cmd_check, "pull": cmd_pull, "run": cmd_run, "serve": cmd_serve}
+    if argv[0] not in cmds: die(f"unknown command {argv[0]!r} (pull | run | serve | check)", 2)
+    cmds[argv[0]](argv[1:])
+
+
+if __name__ == "__main__":
+    main()

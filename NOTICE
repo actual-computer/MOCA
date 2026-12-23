@@ -1,0 +1,21 @@
+nemotron-metal
+Copyright 2026 Actual Computer Inc.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes toks (third_party/toks, https://github.com/actual-computer/toks),
+Copyright 2026 Actual Computer Inc., licensed under the Apache License, Version 2.0. toks contains data derived
+from the Unicode Character Database, Copyright (c) 1991-2026 Unicode, Inc., under the Unicode License v3; see
+third_party/toks/NOTICE and third_party/toks/THIRD_PARTY_NOTICES.md.
+
+engine/ref_src/ (if present in this distribution) contains reference code from NVIDIA Corporation and The
+HuggingFace Inc. team, licensed under the Apache License, Version 2.0, with original copyright headers intact.
+It is not compiled into the engine.
+
+This software runs NVIDIA Nemotron 3.5 Super VL model weights, which are not included. They are downloaded from
+NVIDIA's Hugging Face repository and are governed by the OpenMDW License Agreement, version 1.1
+(https://openmdw.ai/license/1-1/). NVIDIA and Nemotron are trademarks of NVIDIA Corporation; this project is not
+affiliated with or endorsed by NVIDIA.
+
+The chunked SSD-scan prefill idea credited in NOTES-ACPP.md comes from actual-cpp (Actual Computer's llama.cpp fork,
+MIT); no actual-cpp or llama.cpp code is included.
