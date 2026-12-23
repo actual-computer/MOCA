@@ -17,6 +17,7 @@ typedef struct { uintptr_t a, b; } rng;
 static rng pr[1024], pw[1024], orr[16], ow[16]; static int npr, npw, nor, now_;
 static double last_ms;
 static int NV_SG = 8, pad3 = 1;
+static id<MTLComputePipelineState> P_ssmc; static int ssmch;   // P
 static id<MTLComputePipelineState> P_fp8m[17], P_bfm[17], P_nvm[17], P_rrows, P_grows, P_emb, P_amax, P_convr, P_ssmr, P_kvr;
 static int argside; static id<MTLComputePipelineState> P_segf[17], P_segm[17], P_union, P_sump, P_touch; static float *moe_part; static int MOE_P = 4;   /* 16-32 is ~8% faster for T=3 routed but reorders the fp32 sum: spec diverges from greedy within 10-30 tokens */ static id<MTLComputePipelineState> P_bfx[17]; static id<MTLComputePipelineState> P_dsl, P_dpick;
 static id<MTLComputePipelineState> P_nv, P_fp8, P_bf, P_rms, P_grms, P_conv, P_ssm, P_route, P_kv, P_attn, P_cvt, P_add, P_moeseg, P_amerge;
@@ -56,7 +57,9 @@ int nm5_mtl_init(const char *path) {
   if (getenv("NM5_MOE_P")) MOE_P = atoi(getenv("NM5_MOE_P"));
   moe_part = nm5_mtl_alloc((size_t)16 * 16 * 4096 * 4);
   P_rrows = pso(lib, "rmsnorm_rows"); P_grows = pso(lib, "group_rmsnorm_rows"); P_emb = pso(lib, "embed_gather");
-  P_amax = pso(lib, "argmax_rows"); P_convr = pso(lib, "mamba_conv_rows"); P_ssmr = pso(lib, "mamba_ssm_rows"); P_kvr = pso(lib, "kv_append_rows");
+  P_amax = pso(lib, "argmax_rows"); P_convr = pso(lib, "mamba_conv_rows"); P_ssmr = pso(lib, "mamba_ssm_rows");
+  { const char *v = getenv("NM5_SSM_CH"); ssmch = v ? atoi(v) : 8; if (ssmch) { char b[32]; snprintf(b, 32, "mamba_ssm_rows_c%d", ssmch); P_ssmc = pso(lib, b); if (!P_ssmc) ssmch = 0; } }   // P: prefill scan, CH channels/simdgroup
+  P_kvr = pso(lib, "kv_append_rows");
   if (getenv("NM5_NOPAD3")) pad3 = 0;
   if (getenv("NM5_NV_SG")) NV_SG = atoi(getenv("NM5_NV_SG"));
   argmem = nm5_mtl_alloc(ARGSZ);
@@ -401,14 +404,16 @@ void nm5_mtl_mamba_conv_rows(const float *zx, int IP, const float *cin, float *c
 void nm5_mtl_mamba_ssm_rows(const float *Sin, float *Sout, float *Sck, int ck, float *Sck2, int ck2, const float *xbc, const float *dts,
                             const float *A, const float *D, const float *zx, int IP, float *y,
                             int NH, int HD, int G, int CD, int T) {
+  static int skip = -1; if (skip < 0) skip = getenv("NM5_SKIP_SSM") != NULL; if (skip && T > 8) return;   // timing-only probe (wrong output)
   size_t ss = (size_t)NH * HD * 128 * 4;
   rd(Sin, ss); wr(Sout, ss); if (ck >= 0) wr(Sck, ss); if (ck2 >= 0) wr(Sck2, ss); rd(xbc, (size_t)T * CD * 4); rd(dts, (size_t)T * NH * 4);
   rd(zx, (size_t)T * IP * 4); wr(y, (size_t)T * NH * HD * 4); op();
-  [enc setComputePipelineState:P_ssmr];
+  int useC = ssmch && T > 8 && HD % ssmch == 0;
+  [enc setComputePipelineState:useC ? P_ssmc : P_ssmr];
   setb(Sin, 0); setb(Sout, 1); setb(Sck ? Sck : Sout, 2); setb(xbc, 3); setb(dts, 4); setb(A, 5); setb(D, 6); setb(zx, 7); setb(y, 8);
   uint32_t p[8] = {(uint32_t)NH, (uint32_t)HD, (uint32_t)G, (uint32_t)T, (uint32_t)IP, (uint32_t)CD, (uint32_t)ck, (uint32_t)ck2};
   [enc setBytes:p length:32 atIndex:9]; setb(Sck2 ? Sck2 : Sout, 10);
-  [enc dispatchThreadgroups:MTLSizeMake(NH * HD / 8, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+  [enc dispatchThreadgroups:MTLSizeMake((NH * HD / (useC ? ssmch : 1) + 7) / 8, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
 void nm5_mtl_kv_append_rows(const float *k, const float *v, uint16_t *Kc, uint16_t *Vc, int nkv, int t0, int rows, int ctx) {
   rd(k, (size_t)rows * nkv * 512); rd(v, (size_t)rows * nkv * 512); wr(Kc, (size_t)nkv * ctx * 256); wr(Vc, (size_t)nkv * ctx * 256); op();
@@ -528,7 +533,7 @@ int nm5_mtl_ready(void) { return dev != nil; }
 // tensor-op GEMMs; the routed MoE of a prefill chunk runs grouped by expert (each expert read once per chunk).
 // =============================================================================================
 #include "build/tops_src.h"
-static id<MTLComputePipelineState> T_fp8, T_bf, T_bfx, T_nv, T_router, T_bucket, T_gather, T_grouped, T_combine, T_qprep, T_pfattn, T_kprep, T_wlist, T_gw; static int GWBM = 64, PFQ = 16, PFS = 4, PFF = 0, PFK = 0;
+static id<MTLComputePipelineState> T_fp8, T_bf, T_bfx, T_nv, T_router, T_bucket, T_gather, T_grouped, T_combine, T_qprep, T_pfattn, T_kprep, T_wlist, T_gw, T_gw32; static int BM32T = 1536, GWBM = 64, PFQ = 16, PFS = 4, PFF = 0, PFK = 0;
 static int tops_state, gemm_min = 32;
 static int tops(void) {
   if (tops_state) return tops_state > 0;
@@ -541,9 +546,9 @@ static int tops(void) {
   T_fp8 = pso(lib, "tgemm_fp8"); T_bf = pso(lib, "tgemm_bf16"); T_bfx = pso(lib, "tgemm_bf16x"); T_nv = pso(lib, "tgemm_nv");
   T_router = pso(lib, "router_rows"); T_bucket = pso(lib, "moe_bucket"); T_gather = pso(lib, "moe_gather");
   T_grouped = pso(lib, "moe_grouped"); T_combine = pso(lib, "moe_combine");
-  { const char *v = getenv("NM5_MOE_WL"); if (!v || strcmp(v, "0")) { GWBM = v ? atoi(v) : 64; T_wlist = pso(lib, "moe_worklist");
-      T_gw = pso(lib, GWBM == 32 ? "moe_grouped_w32" : "moe_grouped_w64"); } }
-  { const char *v = getenv("NM5_PF_ATTN"); if (v && strcmp(v, "0")) { /* opt-in: fails the gate on p04 (KL 0.05), NOTES-G phase 6 */ char b[64]; snprintf(b, 64, "pf_attn%s", strcmp(v, "1") ? v : "kfp_16_64_4");   // prefix: f = fp32 Q, p = fp32 P (else half); measured lowest KL vs per-row attention
+  { const char *v = getenv("NM5_MOE_WL"); if (!v || strcmp(v, "0")) { GWBM = v ? atoi(v) : 0; T_wlist = pso(lib, "moe_worklist");   // P: 0 = 32-row blocks up to NM5_MOE_BM32T rows (sparser experts), else 64
+      T_gw = pso(lib, "moe_grouped_w64"); T_gw32 = pso(lib, "moe_grouped_w32"); if (getenv("NM5_MOE_BM32T")) BM32T = atoi(getenv("NM5_MOE_BM32T")); } }
+  { const char *v = getenv("NM5_PF_ATTN"); if (!v) v = "1"; if (strcmp(v, "0")) { /* default on (P): fp32 Q.K/P variant matches per-row attention to 1 half ulp; gate passes. 0 = per-row */ char b[64]; snprintf(b, 64, "pf_attn%s", strcmp(v, "1") ? v : "kfp_16_64_4");   // prefix: f = fp32 Q, p = fp32 P (else half); measured lowest KL vs per-row attention
       int k2 = 0; PFK = b[7] == 'k'; PFF = b[7] == 'f' || PFK; sscanf(strchr(b + 7, '_') + 1, "%d_%d_%d", &PFQ, &k2, &PFS);
       if (PFK) T_kprep = pso(lib, "pf_kprep"); T_qprep = pso(lib, "pf_qprep"); T_pfattn = pso(lib, b); } }
   if (getenv("NM5_GEMM_MIN")) gemm_min = atoi(getenv("NM5_GEMM_MIN"));
@@ -625,10 +630,11 @@ void nm5_mtl_moe_grouped(const void *wbase, size_t wspan, const uint64_t *tab, c
   rd(xh, (size_t)T * L * 2); rd(perm, n * 4); wr(Xp, n * L * 2); op();
   [enc setComputePipelineState:T_gather]; setb(xh, 0); setb(perm, 1); setb(Xp, 2); [enc setBytes:g length:16 atIndex:3];
   [enc dispatchThreads:MTLSizeMake(n * L, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-  int wl = T_wlist && T_gw && E <= 4096;
+  int wl = T_wlist && T_gw && E <= 4096, bm = GWBM ? GWBM : T <= BM32T ? 32 : 64;
+  id<MTLComputePipelineState> gw = bm == 32 && T_gw32 ? T_gw32 : T_gw;
   if (wl) {   // phase 6: (expert, row-block) work list + indirect dispatch (balanced over hot experts)
-    uint32_t wp[4] = {(uint32_t)E, (uint32_t)GWBM, (uint32_t)((I + 63) / 64), (uint32_t)((L + 63) / 64)};
-    rd(cnt, E * 4); wr(work, (E + n / GWBM + 1) * 8); wr(ind, 24); op();
+    uint32_t wp[4] = {(uint32_t)E, (uint32_t)bm, (uint32_t)((I + 63) / 64), (uint32_t)((L + 63) / 64)};
+    rd(cnt, E * 4); wr(work, (E + n / bm + 1) * 8); wr(ind, 24); op();
     [enc setComputePipelineState:T_wlist]; setb(cnt, 0); setb(work, 1); setb(ind, 2); [enc setBytes:wp length:16 atIndex:3];
     [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
   }
@@ -636,9 +642,9 @@ void nm5_mtl_moe_grouped(const void *wbase, size_t wspan, const uint64_t *tab, c
     int N = w ? L : I, K = w ? I : L;
     const void *A = w ? (void *)Hh : (void *)Xp; void *Y = w ? (void *)Yd : (void *)Hh;
     rd(A, n * K * 2); rd(tab, E * 16); rd(gs, E * 8); rd(cnt, E * 4); rd(off, E * 4); wr(Y, n * N * (w ? 4 : 2));
-    if (wl) { rd(work, (E + n / GWBM + 1) * 8); rd(ind, 24); }
+    if (wl) { rd(work, (E + n / bm + 1) * 8); rd(ind, 24); }
     op();
-    [enc setComputePipelineState:wl ? T_gw : T_grouped]; setb(A, 0); setw(wbase, wspan, 1); setb(tab, 2); setb(gs, 3); setb(cnt, 4); setb(off, 5); setb(Y, 6);
+    [enc setComputePipelineState:wl ? gw : T_grouped]; setb(A, 0); setw(wbase, wspan, 1); setb(tab, 2); setb(gs, 3); setb(cnt, 4); setb(off, 5); setb(Y, 6);
     int q[4] = {N, K, w, w ? 0 : NM5_RELU2 | NM5_HALF_OUT}; [enc setBytes:q length:16 atIndex:7];
     if (wl) { setb(work, 8); NSUInteger io; id<MTLBuffer> ib = res(ind, &io);
       [enc dispatchThreadgroupsWithIndirectBuffer:ib indirectBufferOffset:io + w * 12 threadsPerThreadgroup:MTLSizeMake(128, 1, 1)]; }

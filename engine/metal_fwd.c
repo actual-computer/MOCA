@@ -185,6 +185,18 @@ static void blk(model *m, layer *l, mlayer *g, float *x, int T, int pos, int ck)
     for (int r0 = 0; r0 < T; r0 += TMAX)   // part scratch holds TMAX rows
       nm5_mtl_attn_rows(G.qv + (size_t)r0 * nq * hd, g->Kc, g->Vc, G.ah + (size_t)r0 * nq * hd, nq, nkv, pos + r0 + 1,
                         T - r0 < TMAX ? T - r0 : TMAX, G.ctx, G.part);
+    if (getenv("NM5_PFCHK") && T > TMAX) {   // debug: tensor-op prefill attention vs per-row reference, max |diff| per layer
+      static uint16_t *ref; static size_t rc; size_t n = (size_t)T * nq * hd;
+      if (n > rc) { rc = n; ref = nm5_mtl_alloc(n * 2); }
+      for (int r0 = 0; r0 < T; r0 += TMAX)
+        nm5_mtl_attn_rows(G.qv + (size_t)r0 * nq * hd, g->Kc, g->Vc, ref + (size_t)r0 * nq * hd, nq, nkv, pos + r0 + 1,
+                          T - r0 < TMAX ? T - r0 : TMAX, G.ctx, G.part);
+      nm5_mtl_end();
+      float md = 0; int mr = -1, mh = -1;
+      for (size_t i = 0; i < n; i++) { float d = fabsf((float)((const __fp16 *)G.ah)[i] - (float)((const __fp16 *)ref)[i]); if (d > md || d != d) { md = d; mr = i / (nq * hd); mh = i / hd % nq; } }
+      fprintf(stderr, "pfchk pos %d T %d maxdiff %g row %d head %d\n", pos, T, md, mr, mh);
+      nm5_mtl_begin();
+    }
     gemv(l->o, H, nq * hd, T, G.ah, nq * hd, x, H, NM5_ACCUM);
   } else {   // latent MoE, wave order (G): gate | fc1 | shared-up, then router | shared-down, routed, fc2
     int E = m->n_experts, K = m->top_k, I = m->moe_inter, Lt = m->latent, SI = m->sh_inter;
