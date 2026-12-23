@@ -430,6 +430,7 @@ kernel void fp8_gemv_m(device const uchar *W [[buffer(0)]], device const half *X
     }
   }
 }
+template [[host_name("fp8_gemv_m1")]] kernel void fp8_gemv_m<1>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
 template [[host_name("fp8_gemv_m2")]] kernel void fp8_gemv_m<2>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
 template [[host_name("fp8_gemv_m4")]] kernel void fp8_gemv_m<4>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
 template [[host_name("fp8_gemv_m8")]] kernel void fp8_gemv_m<8>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
@@ -470,6 +471,7 @@ kernel void bf16_gemv_m(device const uchar *W [[buffer(0)]], device const half *
     }
   }
 }
+template [[host_name("bf16_gemv_m1")]] kernel void bf16_gemv_m<1>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
 template [[host_name("bf16_gemv_m2")]] kernel void bf16_gemv_m<2>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
 template [[host_name("bf16_gemv_m4")]] kernel void bf16_gemv_m<4>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
 template [[host_name("bf16_gemv_m8")]] kernel void bf16_gemv_m<8>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
@@ -520,6 +522,7 @@ kernel void nvfp4_gemv_m(device const uchar *W [[buffer(0)]], device const half 
     if (p.flags & 2) Yh[o] = half(v); else Y[o] = v;
   }
 }
+template [[host_name("nvfp4_gemv_m1")]] kernel void nvfp4_gemv_m<1>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
 template [[host_name("nvfp4_gemv_m2")]] kernel void nvfp4_gemv_m<2>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
 template [[host_name("nvfp4_gemv_m4")]] kernel void nvfp4_gemv_m<4>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);
 template [[host_name("nvfp4_gemv_m8")]] kernel void nvfp4_gemv_m<8>(device const uchar *, device const half *, device float *, device half *, constant RowP &, uint, uint, uint, uint);

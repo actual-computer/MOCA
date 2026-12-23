@@ -47,7 +47,7 @@ int nm5_mtl_init(const char *path) {
   P_rms = pso(lib, "rmsnorm_h"); P_grms = pso(lib, "group_rmsnorm_h"); P_conv = pso(lib, "mamba_conv");
   P_ssm = pso(lib, "mamba_ssm"); P_route = pso(lib, "router_topk"); P_kv = pso(lib, "kv_append");
   P_attn = pso(lib, "attn_partial"); P_amerge = pso(lib, "attn_merge"); P_cvt = pso(lib, "f32_to_h"); P_add = pso(lib, "add_f32"); P_moeseg = pso(lib, "moe_segs");
-  for (int m = 2; m <= 16; m *= 2) { char b[32];
+  for (int m = 1; m <= 16; m *= 2) { char b[32];
     snprintf(b, 32, "fp8_gemv_m%d", m); P_fp8m[m] = pso(lib, b); snprintf(b, 32, "bf16_gemv_m%d", m); P_bfm[m] = pso(lib, b);
     snprintf(b, 32, "nvfp4_gemv_m%d", m); P_nvm[m] = pso(lib, b); }
   for (int m = 1; m <= 16; m *= 2) { char b[32]; snprintf(b, 32, "bf16_gemv_xf%d", m); P_bfx[m] = pso(lib, b); }
@@ -352,6 +352,8 @@ void nm5_mtl_gemv(int fmt, const void *W, int N, int K, float scale, int M, cons
   if (nm5_mtl_gemm_rows(fmt, W, N, K, scale, M, xh, ldx, y, ldy, flags)) return;
   int ob = (flags & NM5_HALF_OUT) ? 2 : 4;
   while (M > 0) {
+    static int m1m = -1; if (m1m < 0) m1m = getenv("NM5_M1M") ? atoi(getenv("NM5_M1M")) : 1;   // D2: T=1 through the M-row kernels (same per-row arithmetic as verify rows: spec == greedy bit for bit; same speed). 0 = old tuned M=1 kernels
+    if (M == 1 && m1m && fmt <= 3) { gemv_m(fmt == 1 ? P_nvm[1] : fmt == 2 ? P_fp8m[1] : P_bfm[1], fmt, W, N, K, scale, 1, xh, ldx, y, ldy, flags); return; }
     if (M == 1) {
       if (fmt == 1) nm5_mtl_nvfp4(W, N, K, scale, xh, y, flags);
       else if (!(flags & NM5_RELU2)) rowgemv(fmt == 2 ? P_fp8 : P_bf, W, N, K, scale, xh, y, flags);

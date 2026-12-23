@@ -641,8 +641,8 @@ static int decode_spec3(model *m, state *s, const int *ids, const float *phid, i
 // buffer a. Tier A (must be byte-exact): for each cut a, re-run the T=3 verify from the restored pre-step state with
 // every row after the cut replaced by other tokens; the kept state (conv + SSM of all Mamba layers), the KV rows <= a
 // and the logits rows <= a must not change (no leakage across the cut, batch-composition independent).
-// Control: the same verify repeated must be byte-identical. Tier B (reported, not gated): the same rows replayed as
-// T=1 greedy steps (different GEMV kernels: M=4 padded vs M=1) -> max |logit diff| and argmax agreement.
+// Control: the same verify repeated must be byte-identical. Tier B: the same rows replayed as
+// T=1 greedy steps: must be bit-identical too (gated since NM5_M1M=1; NM5_RBT_LOOSE=1 reports only).
 static size_t cmp_bytes(const void *a, const void *b, size_t n) { size_t d = 0; const uint8_t *x = a, *y = b; for (size_t i = 0; i < n; i++) d += x[i] != y[i]; return d; }
 static int rollback_test(model *m, state *s, int y) {
   int H = m->H, V = m->vocab, pos = s->pos, nl = m->n_layers, hd = m->head_dim, nkv = m->n_kv;
@@ -692,6 +692,7 @@ static int rollback_test(model *m, state *s, int y) {
     for (int v = 0; v < V; v++) { float d = fabsf(lg[0][(size_t)r * V + v] - lg1[(size_t)r * V + v]); if (d > md) md = d;
       if (lg[0][(size_t)r * V + v] > lg[0][(size_t)r * V + a3]) a3 = v; if (lg1[(size_t)r * V + v] > lg1[(size_t)r * V + a1]) a1 = v; }
     fprintf(stderr, "rbtest B row %d: T=3 verify vs T=1 replay max |logit diff| %.3g, argmax %d vs %d %s\n", r, md, a3, a1, a3 == a1 ? "same" : "DIFFERENT");
+    if (md != 0 && !getenv("NM5_RBT_LOOSE")) fail = 1;   // with NM5_M1M=1 (default) verify rows == greedy steps bit for bit
   }
   RESTORE();
   #undef RESTORE
