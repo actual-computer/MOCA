@@ -842,11 +842,15 @@ template [[host_name("nvfp4_segflat_m16")]] kernel void nvfp4_segflat_m<16>(devi
 // Union builder (one thread): unique experts over T rows' top-k. Up: group u = expert u, rows' x = latent
 // [T][L]; out h[u][m][I] (relu2, half). Down: one group (index T*k) summing U segments, per-row coefficient
 // = down global * routing weight if the row picked the expert, else 0. Slots >= U are empty groups.
-struct MoeU { uint k, I, L, T, M, P, dense; ulong boff; };
+// D2 exact mode (p.exact): also writes a per-row down table for nvfp4_gemv (dsegs/dgrps): group m = row m's k
+// segments in its own slot order, x = the union's h[u][m] -> each row's fp32 down sum is bit-identical to T=1.
+struct MoeU { uint k, I, L, T, M, P, dense, exact; ulong boff; };
 kernel void moe_union(device const ulong2 *tab [[buffer(0)]], device const float2 *gs [[buffer(1)]],
                       device const uint *idx [[buffer(2)]], device const float *wt [[buffer(3)]],
                       device SegM *segs [[buffer(4)]], device NvGrp *grps [[buffer(5)]],
-                      device float *coef [[buffer(6)]], constant MoeU &p [[buffer(7)]], uint i [[thread_position_in_threadgroup]]) {
+                      device float *coef [[buffer(6)]], constant MoeU &p [[buffer(7)]],
+                      device NvSeg *dsegs [[buffer(8)]], device NvGrp *dgrps [[buffer(9)]],
+                      uint i [[thread_position_in_threadgroup]]) {
   threadgroup uint ids[1024]; threadgroup uint first[1024]; threadgroup uint Us;
   uint N = p.T * p.k, M = p.M;
   if (i < N) ids[i] = idx[(i / p.k) * 64 + i % p.k];
@@ -866,7 +870,7 @@ kernel void moe_union(device const ulong2 *tab [[buffer(0)]], device const float
       for (uint m = 0; m < M; m++) {   // sparse union (phase 5): rows that did not select e get coefficient 0
         float c = 0.0f; bool sel = false;
         if (m < p.T) for (uint j = 0; j < p.k; j++) if (ids[m * p.k + j] == e) { c = g.y * wt[m * 64 + j]; sel = true; }
-        coef[u * M + m] = sel || p.dense ? g.x : 0.0f;
+        coef[u * M + m] = sel || (p.dense & 1) ? g.x : 0.0f;
         coef[(N + u) * M + m] = c;
       }
     }
@@ -919,6 +923,13 @@ kernel void draft_shortlist(device const float *approx [[buffer(0)]], device con
     uint c = simd_min(key == m ? n : 0xffffffffu);
     if (lane == 0) { bv[sg] = m; bi[sg] = c; }
     threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (p.exact && i < N) {   // row m = i / k, slot j = i % k: union index of ids[i] = rank of its first occurrence
+    uint fj = i; for (uint j = 0; j < i; j++) if (ids[j] == ids[i]) { fj = j; break; }
+    uint u = 0; for (uint j = 0; j < fj; j++) u += first[j];
+    uint m = i / p.k, j = i % p.k, e = ids[i];
+    dsegs[i] = NvSeg{tab[e].y + p.boff, u * M * p.I + m * p.I, p.I / 64, gs[e].y * wt[m * 64 + j], 0u};
+    if (j == 0) dgrps[m] = NvGrp{i, i + p.k, m * p.L, p.dense >> 8};
+  }
     if (tid == 0) {
       float b = -INFINITY; uint ix = 0xffffffffu;
       for (uint i = 0; i < 32; i++) if (bv[i] > b || (bv[i] == b && bi[i] < ix)) { b = bv[i]; ix = bi[i]; }

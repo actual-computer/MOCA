@@ -51,6 +51,8 @@ void nm5_mtl_add(float *x, const float *y, int n);
 // ---- phase 3 (multi-row, pipelining) ----
 void *nm5_mtl_commit(void);                         // end encoding + commit; returns handle for wait
 void nm5_mtl_wait(void *cmdbuf);
+void nm5_mtl_counters(double *c4);                  // commits, waits, GPU idle gap ms, GPU busy ms
+void nm5_mtl_counters_reset(void);
 void nm5_mtl_touch(const void *base, size_t len);   // GPU-touch every 16 KiB page (residency warm-up)
 void *nm5_mtl_close(void);                          // end encoding, do not commit yet
 void nm5_mtl_submit(void *cmdbuf);                  // commit a closed command buffer
