@@ -194,3 +194,8 @@ kernel void argmax38(device const float *v,device int *slots,constant uint4 &cfg
         if(!lane)slots[cfg.x]=idx;
     }
 }
+
+// Read one word per 16 KiB page so the GPU maps every weight page before first use.
+kernel void touch38(device const uint *p,device atomic_uint *sink,uint i [[thread_position_in_grid]]){
+    if(p[size_t(i)*4096]==0x9e3779b9u)atomic_fetch_add_explicit(sink,1,memory_order_relaxed);
+}

@@ -82,6 +82,15 @@ static void init(const char *dir,const char *quant,int cap){
         QShard *s=shards+i;if(!q_open(s,path)){fprintf(stderr,"cannot load %s\n",path);exit(1);}
         size_t p=getpagesize();maps[i]=[dev newBufferWithBytesNoCopy:(void *)s->data length:(s->length+p-1)&~(p-1) options:0 deallocator:nil];if(!maps[i])exit(1);
     }
+    if(!getenv("Q38_NOTOUCH")){
+        // Separate queue: mapping work overlaps tokenization, image decode and the vision tower.
+        static id<MTLCommandQueue> side;side=[dev newCommandQueue];id<MTLCommandBuffer> cb=[side commandBuffer];
+        id<MTLComputeCommandEncoder> e=[cb computeCommandEncoder];View sink=allocv(4);
+        for(int i=0;i<2;i++){[e setComputePipelineState:pipes[@"touch38"]];[e setBuffer:maps[i] offset:0 atIndex:0];[e setBuffer:sink.b offset:0 atIndex:1];
+            [e dispatchThreads:MTLSizeMake(shards[i].length/16384,1,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];}
+        [e endEncoding];double t0=NSProcessInfo.processInfo.systemUptime;
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> c){if(getenv("Q38_TOUCHLOG"))fprintf(stderr,"touch %.3f s gpu %.3f\n",NSProcessInfo.processInfo.systemUptime-t0,c.GPUEndTime-c.GPUStartTime);}];[cb commit];
+    }
     x=allocv(2*5120);n=allocv(2*5120);q=allocv(2*12288);z=allocv(2*6144);a=allocv(2*48);b=allocv(2*48);o=allocv(2*6144);tmp=allocv(2*5120);ff=allocv(2*17408);up=allocv(2*17408);logits=allocv(2*248320);tokSlots=allocv(65600);nh=allocv(5120);attPart=allocv((size_t)2*24*((cap+127)/128+1)*258);
     for(int l=0;l<64;l++)if(l%4==3){keys[l]=allocv(cap*1024);values[l]=allocv(cap*1024);}else{history[l]=allocv(30720);state[l]=allocv(6144*128);}
 }
