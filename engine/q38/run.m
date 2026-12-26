@@ -36,8 +36,8 @@ static View x,n,q,z,a,b,o,tmp,ff,up,logits,history[64],state[64],keys[64],values
 static void init(const char *dir,const char *quant,int cap){
     dev=MTLCreateSystemDefaultDevice();queue=[dev newCommandQueue];pipes=[NSMutableDictionary dictionary];
     NSError *err=nil;NSMutableString *src=[NSMutableString string];
-    for(NSString *file in @[@"quant.metal",@"decode.metal",@"prefill.metal",@"vision.metal"]){NSString *s=[NSString stringWithContentsOfFile:[[[NSProcessInfo.processInfo.arguments firstObject] stringByDeletingLastPathComponent] stringByAppendingPathComponent:file] encoding:NSUTF8StringEncoding error:&err];if(!s){NSLog(@"%@",err);exit(1);}[src appendString:s];}
-    id<MTLLibrary> lib=[dev newLibraryWithSource:src options:nil error:&err];if(!lib){NSLog(@"%@",err);exit(1);}
+    for(NSString *file in @[@"quant.metal",@"decode.metal",@"prefill.metal",@"vision.metal",@"mpp.metal"]){NSString *s=[NSString stringWithContentsOfFile:[[[NSProcessInfo.processInfo.arguments firstObject] stringByDeletingLastPathComponent] stringByAppendingPathComponent:file] encoding:NSUTF8StringEncoding error:&err];if(!s){NSLog(@"%@",err);exit(1);}[src appendString:s];}
+    MTLCompileOptions *opts=[MTLCompileOptions new];opts.languageVersion=(MTLLanguageVersion)0x40000;id<MTLLibrary> lib=[dev newLibraryWithSource:src options:opts error:&err];if(!lib){NSLog(@"%@",err);exit(1);}
     for(NSString *name in lib.functionNames){id ps=[dev newComputePipelineStateWithFunction:[lib newFunctionWithName:name] error:&err];if(!ps){NSLog(@"%@",err);exit(1);}pipes[name]=ps;}
     for(int i=0;i<2;i++){
         char path[4096];snprintf(path,sizeof path,"%s/qwen3.8-27b-%s-%05d-of-00002.gguf",dir,quant,i+1);

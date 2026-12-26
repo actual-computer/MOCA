@@ -2,12 +2,15 @@
 static void matrix(View w,View input,View result,unsigned rows){
     const QTensor *t=w.t;
     uint32_t shape[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],t->type};
-    [enc setComputePipelineState:pipes[@"mm38"]];
+    BOOL mpp=!getenv("Q38_SIMD");
+    [enc setComputePipelineState:pipes[mpp?@"mpp38":@"mm38"]];
     [enc setBuffer:w.b offset:w.off atIndex:0];
     [enc setBuffer:input.b offset:input.off atIndex:1];
     [enc setBuffer:result.b offset:result.off atIndex:2];
     [enc setBytes:shape length:16 atIndex:3];
-    [enc dispatchThreadgroups:MTLSizeMake(shape[1]/16,(rows+31)/32,1) threadsPerThreadgroup:MTLSizeMake(128,1,1)];
+    if(mpp)[enc setBytes:&rows length:4 atIndex:4];
+    MTLSize tiles=mpp?MTLSizeMake((shape[1]+63)/64,(rows+63)/64,1):MTLSizeMake(shape[1]/16,(rows+31)/32,1);
+    [enc dispatchThreadgroups:tiles threadsPerThreadgroup:MTLSizeMake(128,1,1)];
 }
 static void prompt(const int *ids,unsigned length){
     enum { BLOCK=256 };
