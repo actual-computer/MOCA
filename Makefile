@@ -5,6 +5,7 @@
 all: engine qwen
 
 .PHONY: qwen test-qwen
+QWEN_IMAGE ?= $(CURDIR)/cua-eval/traces/live_ref/task03_step0.png
 qwen: toks
 	$(MAKE) -C engine/q38 qrun
 
@@ -12,6 +13,7 @@ test-qwen: qwen
 	bash bench/gpulock.sh ./engine/q38/qrun "$(HOME)/Library/Application Support/actual/models" Q4_K_M rollback
 	$(MAKE) -C engine/q38 gate QUANT=Q4_K_M
 	$(MAKE) -C engine/q38 gate QUANT=Q8_0
+	cd engine/q38 && bash ../../bench/gpulock.sh bash vision-gold.sh "$(QWEN_IMAGE)"
 
 submodules:
 	@test -f third_party/toks/Makefile || git submodule update --init --recursive

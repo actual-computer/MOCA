@@ -58,10 +58,6 @@ def rope(z):  # z (m, 16, 72): pairs (l, l+36)
 def gelu_tanh(z):
     return 0.5 * z * (1 + np.tanh(0.7978845608028654 * (z + 0.044715 * z ** 3)))
 
-def gelu_erf(z):
-    from math import erf
-    return 0.5 * z * (1 + np.vectorize(erf)(z / math.sqrt(2)))
-
 for L in range(27):
     p = f'v.blk.{L}.'
     n = ln(x, T[p+'ln1.weight'], T[p+'ln1.bias'])
@@ -82,6 +78,9 @@ h1 = (n @ T['mm.0.weight'].T + T['mm.0.bias']).astype(np.float64)
 h1 = (0.5 * h1 * (1 + np.vectorize(math.erf)(h1 / math.sqrt(2)))).astype(np.float32)
 g = (h1 @ T['mm.2.weight'].T + T['mm.2.bias']).astype(np.float32)
 g.tofile(out)
+worst = 0
 for c in sys.argv[4:]:
     y = np.fromfile(c, np.float32)
-    print(c, 'relL2 vs golden', float(np.linalg.norm(y - g.ravel()) / np.linalg.norm(g)))
+    e = float(np.linalg.norm(y - g.ravel()) / np.linalg.norm(g)); worst = max(worst, e)
+    print(c, 'relL2 vs golden', e)
+raise SystemExit(worst > 1e-3)
