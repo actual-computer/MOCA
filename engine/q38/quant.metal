@@ -90,31 +90,89 @@ inline float q6dot8(device const uchar *p,device const float *x,uint t){
     }
     return scale16(p+208)*sum;
 }
-template<uint T> inline float mv(device const uchar *w,device const float *x,uint k,uint lane) {
-    float sum=0;
+inline float q4dot8h(device const uchar *p,device const half *x,uint t){
+    uint g=t/2,hf=t%2,j=2*g;device const uchar *s=p+4;
+    uint2 a,b;
+    if(j<4){a=uint2(s[j],s[j+1])&63u;b=uint2(s[j+4],s[j+5])&63u;}
+    else{uint2 u=uint2(s[j+4],s[j+5]);a=(u&15u)|((uint2(s[j-4],s[j-3])>>6)<<4);b=(u>>4)|((uint2(s[j],s[j+1])>>6)<<4);}
+    device const uchar4 *qv=(device const uchar4 *)(p+16+32*g+16*hf);
+    device const half4 *z=(device const half4 *)(x+64*g+16*hf);
+    float2 q=0,m=0;
+    for(uint u=0;u<4;u++){
+        uchar4 v=qv[u];float4 lo=float4(z[u]),hi=float4(z[8+u]);
+        q+=float2(dot(float4(v&15),lo),dot(float4(v>>4),hi));
+        m+=float2(lo.x+lo.y+lo.z+lo.w,hi.x+hi.y+hi.z+hi.w);
+    }
+    return scale16(p)*dot(float2(a),q)-scale16(p+2)*dot(float2(b),m);
+}
+// NX token rows share one weight load. mv<T> is the NX=1 instance, so greedy and
+// verification rows run identical arithmetic.
+template<uint NX> inline void q4dot8n(device const uchar *p,device const float *x,uint stride,uint t,thread float *out){
+    uint g=t/2,hf=t%2,j=2*g;device const uchar *s=p+4;
+    uint2 a,b;
+    if(j<4){a=uint2(s[j],s[j+1])&63u;b=uint2(s[j+4],s[j+5])&63u;}
+    else{uint2 u=uint2(s[j+4],s[j+5]);a=(u&15u)|((uint2(s[j-4],s[j-3])>>6)<<4);b=(u>>4)|((uint2(s[j],s[j+1])>>6)<<4);}
+    device const uchar4 *qv=(device const uchar4 *)(p+16+32*g+16*hf);
+    uchar4 vv[4];for(uint u=0;u<4;u++)vv[u]=qv[u];
+    float d=scale16(p),dm=scale16(p+2);
+    for(uint r=0;r<NX;r++){
+        device const float4 *z=(device const float4 *)(x+r*stride+64*g+16*hf);
+        float2 q=0,m=0;
+        for(uint u=0;u<4;u++){
+            uchar4 v=vv[u];float4 lo=z[u],hi=z[8+u];
+            q+=float2(dot(float4(v&15),lo),dot(float4(v>>4),hi));
+            m+=float2(lo.x+lo.y+lo.z+lo.w,hi.x+hi.y+hi.z+hi.w);
+        }
+        out[r]+=d*dot(float2(a),q)-dm*dot(float2(b),m);
+    }
+}
+template<uint NX> inline void q6dot8n(device const uchar *p,device const float *x,uint stride,uint t,thread float *out){
+    uint h=t/4,u=t%4,l=8*u;
+    device const ushort *ql0=(device const ushort *)(p+64*h+l),*ql1=(device const ushort *)(p+64*h+32+l);
+    device const ushort *qh=(device const ushort *)(p+128+32*h+l);
+    device const char *sc=(device const char *)(p+192+8*h+u/2);
+    float4 f[2][4];float scl[4];
+    for(uint q=0;q<4;q++)scl[q]=float(sc[2*q]);
+    for(uint e=0;e<2;e++){
+        uint a=uint(ql0[2*e])|(uint(ql0[2*e+1])<<16),b=uint(ql1[2*e])|(uint(ql1[2*e+1])<<16),c=uint(qh[2*e])|(uint(qh[2*e+1])<<16);
+        for(uint q=0;q<4;q++){
+            uint lo=((q&1)?b:a)>>((q&2)?4:0);
+            uint v=(lo&0x0f0f0f0fu)|(((c>>(2*q))&0x03030303u)<<4);
+            f[e][q]=float4(as_type<uchar4>(v))-32;
+        }
+    }
+    float d=scale16(p+208);
+    for(uint r=0;r<NX;r++){
+        device const float4 *z=(device const float4 *)(x+r*stride+128*h+l);
+        float sum=0;
+        for(uint e=0;e<2;e++)for(uint q=0;q<4;q++)sum+=scl[q]*dot(f[e][q],z[8*q+e]);
+        out[r]+=d*sum;
+    }
+}
+template<uint T,uint NX> inline void mvn(device const uchar *w,device const float *x,uint k,uint lane,thread float *out) {
+    float sum[NX];for(uint r=0;r<NX;r++)sum[r]=0;
     if(T==8) {
         for(uint i=lane;i<k/8;i+=32) {
             device const uchar *p=w+34*(i/4);
             device const short *v=(device const short *)(p+2)+(i%4)*4;
-            device const float4 *z=(device const float4 *)x+2*i;
-            sum+=scale16(p)*(dot(float4(as_type<char4>(short2(v[0],v[1]))),z[0])+dot(float4(as_type<char4>(short2(v[2],v[3]))),z[1]));
+            float4 w0=float4(as_type<char4>(short2(v[0],v[1]))),w1=float4(as_type<char4>(short2(v[2],v[3])));float d=scale16(p);
+            for(uint r=0;r<NX;r++){device const float4 *z=(device const float4 *)(x+r*k)+2*i;sum[r]+=d*(dot(w0,z[0])+dot(w1,z[1]));}
         }
+    } else if(T==12) {
+        for(uint i=lane/8;i<k/256;i+=4) q4dot8n<NX>(w+i*144,x+i*256,k,lane%8,sum);
     } else {
-        if(T==12 || T==13) {
-            for(uint i=lane/8;i<k/256;i+=4) sum+=q4dot8(w+i*144,x+i*256,lane%8);
-        } else if(T==13) {
-            for(uint i=lane/8;i<k/256;i+=4) sum+=q6dot8(w+i*210,x+i*256,lane%8);
-        } else if(T==14) {
-            for(uint i=lane/8;i<k/256;i+=4) sum+=q6dot8(w+i*210,x+i*256,lane%8);
-        } else for(uint i=0;i<k/256;i++) sum+=q6dot(w+i*210,x+i*256,lane);
+        for(uint i=lane/8;i<k/256;i+=4) q6dot8n<NX>(w+i*210,x+i*256,k,lane%8,sum);
     }
-    return simd_sum(sum);
+    for(uint r=0;r<NX;r++)out[r]=simd_sum(sum[r]);
+}
+template<uint T> inline float mv(device const uchar *w,device const float *x,uint k,uint lane) {
+    float o[1];mvn<T,1>(w,x,k,lane,o);return o[0];
 }
 #define GEMV(NAME,T,PAIR) kernel void NAME(device const uchar *w [[buffer(0)]],device const float *x [[buffer(1)]],device float *y [[buffer(2)]],constant uint4 &cfg [[buffer(3)]],uint2 tid [[thread_position_in_grid]]) { \
     uint row=tid.x/32,lane=tid.x%32; if(row>=cfg.y)return; \
+    if(PAIR){float o[2];mvn<T,2>(w+size_t(row)*cfg.z,x,cfg.x,lane,o);if(!lane){y[row]=o[0];y[cfg.y+row]=o[1];}return;} \
     float out=mv<T>(w+size_t(row)*cfg.z,x+tid.y*cfg.x,cfg.x,lane); \
-    if (!lane)y[tid.y*cfg.y+row]=out; \
-    if(PAIR){float second=mv<T>(w+size_t(row)*cfg.z,x+cfg.x,cfg.x,lane);if(!lane)y[cfg.y+row]=second;} }
+    if (!lane)y[tid.y*cfg.y+row]=out; }
 GEMV(gemv8,8,false)
 GEMV(gemv12,12,false)
 GEMV(gemv14,14,false)
@@ -148,5 +206,3 @@ template<uint NR> kernel void gemv12n(device const uchar *w [[buffer(0)]],device
 }
 template [[host_name("gemv12x2")]] kernel void gemv12n<2>(device const uchar *,device const float *,device float *,constant uint4 &,uint2);
 template [[host_name("gemv12x4")]] kernel void gemv12n<4>(device const uchar *,device const float *,device float *,constant uint4 &,uint2);
-GEMV(gemv15,15,false)
-GEMV(gemv13,13,false)

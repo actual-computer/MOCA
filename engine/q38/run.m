@@ -47,7 +47,8 @@ static void dispatch(NSString *name,unsigned threads,unsigned group,const uint32
     [enc dispatchThreads:MTLSizeMake(threads,1,1) threadsPerThreadgroup:MTLSizeMake(group,1,1)];
 }
 #define RUN(name,n,cfg,...) do{View args[]={__VA_ARGS__};dispatch(@#name,n,(n)<256?(n):256,cfg,sizeof(args)/sizeof(View),args);}while(0)
-static int draft=-1,q4rows=1,fused=1;
+static int draft=-1,q4rows=1,fused=1,asyncSlot=-1,halfAct;
+static id<MTLCommandBuffer> lastCB;
 static View altH[64],altS[64];
 static const char *skipList;
 static void mv(View w,View x,View y){
@@ -58,9 +59,9 @@ static void mv(View w,View x,View y){
     }
     View args[]={w,x,y};profTag=t->name;dispatch((draft>=0?(t->type==8?@"pair8":t->type==12?@"pair12":@"pair14"):(t->type==8?@"gemv8":t->type==12?@"gemv12":@"gemv14")),32*cfg[1],groupSize,cfg,3,args);profTag=NULL;
 }
-static View attPart,x,n,q,z,a,b,o,tmp,ff,up,logits,history[64],state[64],keys[64],values[64];
+static View nh,tokSlots,attPart,x,n,q,z,a,b,o,tmp,ff,up,logits,history[64],state[64],keys[64],values[64];
 static void init(const char *dir,const char *quant,int cap){
-    uncached=getenv("Q38_UNCACHED")!=NULL;skipList=getenv("Q38_SKIP");skipKernels=getenv("Q38_SKIPK");if(getenv("Q38_UNFUSED"))fused=0;if(getenv("Q38_Q4ROWS"))q4rows=atoi(getenv("Q38_Q4ROWS"));
+    uncached=getenv("Q38_UNCACHED")!=NULL;skipList=getenv("Q38_SKIP");skipKernels=getenv("Q38_SKIPK");if(getenv("Q38_UNFUSED"))fused=0;halfAct=getenv("Q38_HALFX")!=NULL;if(getenv("Q38_Q4ROWS"))q4rows=atoi(getenv("Q38_Q4ROWS"));
     if(getenv("Q38_GROUP")){
         groupSize=atoi(getenv("Q38_GROUP"));
         if(groupSize!=32 && groupSize!=64 && groupSize!=128 && groupSize!=256)exit(2);
@@ -76,7 +77,7 @@ static void init(const char *dir,const char *quant,int cap){
         QShard *s=shards+i;if(!q_open(s,path)){fprintf(stderr,"cannot load %s\n",path);exit(1);}
         size_t p=getpagesize();maps[i]=[dev newBufferWithBytesNoCopy:(void *)s->data length:(s->length+p-1)&~(p-1) options:0 deallocator:nil];if(!maps[i])exit(1);
     }
-    x=allocv(2*5120);n=allocv(2*5120);q=allocv(2*12288);z=allocv(2*6144);a=allocv(2*48);b=allocv(2*48);o=allocv(2*6144);tmp=allocv(2*5120);ff=allocv(2*17408);up=allocv(2*17408);logits=allocv(2*248320);attPart=allocv((size_t)2*24*((cap+127)/128+1)*258);
+    x=allocv(2*5120);n=allocv(2*5120);q=allocv(2*12288);z=allocv(2*6144);a=allocv(2*48);b=allocv(2*48);o=allocv(2*6144);tmp=allocv(2*5120);ff=allocv(2*17408);up=allocv(2*17408);logits=allocv(2*248320);tokSlots=allocv(65600);nh=allocv(5120);attPart=allocv((size_t)2*24*((cap+127)/128+1)*258);
     for(int l=0;l<64;l++)if(l%4==3){keys[l]=allocv(cap*1024);values[l]=allocv(cap*1024);}else{history[l]=allocv(30720);state[l]=allocv(6144*128);}
 }
 #define W(s) tensor(l,s)
@@ -86,7 +87,7 @@ static void addrms(View xv,View t,View w,View y,unsigned rows,unsigned add){
     if(skipped(@"addrms38"))return;
     profMark(@"addrms38");[enc setComputePipelineState:pipes[@"addrms38"]];
     View v[]={xv,t,w,y};for(int j=0;j<4;j++)[enc setBuffer:v[j].b offset:v[j].off atIndex:j];
-    uint32_t c[]={add,0,0,0};[enc setBytes:c length:16 atIndex:4];
+    uint32_t c[]={add,halfAct,0,0};[enc setBytes:c length:16 atIndex:4];[enc setBuffer:nh.b offset:0 atIndex:5];
     [enc dispatchThreadgroups:MTLSizeMake(rows,1,1) threadsPerThreadgroup:MTLSizeMake(1024,1,1)];
 }
 static void mgemv(View *w,int count,View input,View *out,unsigned rows,View hist,View cw,View alt){
@@ -107,8 +108,8 @@ static void gateup(View g,View u,View input,View out,unsigned rows){
     uint32_t cfg[8];const QTensor *t[]={g.t,u.t};for(int j=0;j<2;j++){cfg[4*j]=t[j]->dim[0];cfg[4*j+1]=t[j]->dim[1];cfg[4*j+2]=t[j]->bytes/t[j]->dim[1];cfg[4*j+3]=t[j]->type;}
     profTag=g.t->name;profMark(@"gateup38");profTag=NULL;[enc setComputePipelineState:pipes[@"gateup38"]];
     View v[]={g,u,input,out};for(int j=0;j<4;j++)[enc setBuffer:v[j].b offset:v[j].off atIndex:j];
-    [enc setBytes:cfg length:32 atIndex:4];uint32_t ctl[]={0,rows,0,0};[enc setBytes:ctl length:16 atIndex:5];
-    [enc dispatchThreads:MTLSizeMake(cfg[1]*32,1,1) threadsPerThreadgroup:MTLSizeMake(groupSize,1,1)];
+    [enc setBytes:cfg length:32 atIndex:4];uint32_t ctl[]={0,rows,halfAct?2:0,0};[enc setBytes:ctl length:16 atIndex:5];[enc setBuffer:nh.b offset:0 atIndex:6];
+    [enc dispatchThreads:MTLSizeMake(cfg[1]*32,1,1) threadsPerThreadgroup:MTLSizeMake(getenv("Q38_GUGROUP")?atoi(getenv("Q38_GUGROUP")):groupSize,1,1)];
 }
 static void deltagate(View qv,View av,View bv,View bias,View neg,View st,View outv,View next,View nw,View zv){
     if(skipped(@"deltagate38"))return;
@@ -120,7 +121,8 @@ static unsigned visionBase,visionGrid;
 static double step(int token,int pos,int output){@autoreleasepool {
     id<MTLCommandBuffer> cb=[queue commandBuffer];enc=begin(cb);
     View ew=tensor(-1,"token_embd.weight");uint32_t type[]={ew.t->type,0,0,0};
-    RUN(embed,5120,type,at(ew,token*(ew.t->bytes/248320)),x);
+    if(asyncSlot>=0){uint32_t c[]={ew.t->type,(uint32_t)(ew.t->bytes/248320),(uint32_t)asyncSlot,0};RUN(embedi38,5120,c,ew,tokSlots,x);}
+    else RUN(embed,5120,type,at(ew,token*(ew.t->bytes/248320)),x);
     unsigned rows=draft>=0?2:1;
     if(rows==2)RUN(embed,5120,type,at(ew,draft*(ew.t->bytes/248320)),at(x,20480));
     if(fused){
@@ -194,8 +196,31 @@ static double step(int token,int pos,int output){@autoreleasepool {
         mv(W("ffn_down.weight"),ff,tmp);RUN(add38,rows*5120,NULL,x,tmp);
     }
     if(!fused && output){RUN(rms,rows*32,NULL,x,tensor(-1,"output_norm.weight"),n);mv(tensor(-1,"output.weight"),n,logits);}
+    if(asyncSlot>=0){
+        profMark(@"argmax38");[enc setComputePipelineState:pipes[@"argmax38"]];[enc setBuffer:logits.b offset:0 atIndex:0];[enc setBuffer:tokSlots.b offset:0 atIndex:1];
+        uint32_t c[]={(uint32_t)asyncSlot+1,0,0,0};[enc setBytes:c length:16 atIndex:2];
+        [enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(1024,1,1)];
+        [enc endEncoding];enc=nil;[cb commit];lastCB=cb;return 0;
+    }
     finish(cb);return cb.GPUEndTime-cb.GPUStartTime;
 }}
+// Greedy decode with the next step encoded while the current one runs. Returns tokens made.
+// The step after a stop token may already be queued; it only advances scratch state.
+static int greedy(int token,int pos,int limit,int *out,double *gpu,int stop){
+    int *slots=tokSlots.b.contents;slots[0]=token;int made=0;id<MTLCommandBuffer> prev=nil;
+    for(int i=0;i<=limit;i++){
+        id<MTLCommandBuffer> cur=nil;
+        if(i<limit && i<65536){asyncSlot=i;step(0,pos+i,1);asyncSlot=-1;cur=lastCB;}
+        if(prev){
+            [prev waitUntilCompleted];if(prev.error){NSLog(@"%@",prev.error);exit(1);}
+            if(gpu)*gpu+=prev.GPUEndTime-prev.GPUStartTime;
+            int t=slots[i];out[made++]=t;
+            if(stop && (t==248046 || t==248044)){if(cur)[cur waitUntilCompleted];return made;}
+        }
+        prev=cur;
+    }
+    return made;
+}
 #include "vision.inc"
 #include "prompt.inc"
 #include "chat.inc"
@@ -223,6 +248,14 @@ int main(int argc,char **argv){@autoreleasepool {
     if(pos)prompt(ids,pos);
     fprintf(stderr,"prefill %d %.4f s\n",pos,NSProcessInfo.processInfo.systemUptime-pre);
     double start=NSProcessInfo.processInfo.systemUptime;
+    if(!getenv("Q38_SYNC")){
+        gpu+=step(token,pos++,1);float *v=logits.b.contents;
+        {FILE *f=fopen(argv[4],"wb");if(!f || fwrite(v,4,248320,f)!=248320 || fclose(f))return 3;}
+        token=0;for(int j=1;j<248320;j++)if(v[j]>v[token])token=j;
+        printf("%d ",token);
+        static int made[65536];int count=gen>1?greedy(token,pos,gen-1,made,&gpu,0):0;
+        for(int i=0;i<count;i++)printf("%d ",made[i]);
+    }else
     for(int i=0;i<gen;i++){
         gpu+=step(token,pos++,1);float *v=logits.b.contents;
         if(!i){FILE *f=fopen(argv[4],"wb");if(!f || fwrite(v,4,248320,f)!=248320 || fclose(f))return 3;}

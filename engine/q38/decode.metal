@@ -94,8 +94,11 @@ kernel void attjoin38(device const float *q,device const float *part,device floa
 inline float mvany(uint type,device const uchar *w,device const float *x,uint k,uint lane){
     return type==8?mv<8>(w,x,k,lane):type==12?mv<12>(w,x,k,lane):mv<14>(w,x,k,lane);
 }
+inline void mvany2(uint type,device const uchar *w,device const float *x,uint k,uint lane,thread float *o){
+    if(type==8)mvn<8,2>(w,x,k,lane,o);else if(type==12)mvn<12,2>(w,x,k,lane,o);else mvn<14,2>(w,x,k,lane,o);
+}
 // x += t (when add), then y = rms(x) * w. One 1024-thread group per row.
-kernel void addrms38(device float4 *x,device const float4 *t,device const float4 *w,device float4 *y,constant uint4 &cfg,uint row [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]],uint sg [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]){
+kernel void addrms38(device float4 *x,device const float4 *t,device const float4 *w,device float4 *y,constant uint4 &cfg,device half4 *yh [[buffer(5)]],uint row [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]],uint sg [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]){
     threadgroup float part[32];
     x+=1280*row;t+=1280*row;y+=1280*row;
     float4 v[2];float s=0;
@@ -104,7 +107,7 @@ kernel void addrms38(device float4 *x,device const float4 *t,device const float4
     threadgroup_barrier(mem_flags::mem_threadgroup);
     s=simd_sum(part[lane]);
     float a=rsqrt(s/5120+1e-6f);
-    for(uint j=0;j<2;j++){uint i=tid+1024*j;if(i<1280)y[i]=v[j]*a*w[i];}
+    for(uint j=0;j<2;j++){uint i=tid+1024*j;if(i<1280){float4 o=v[j]*a*w[i];y[i]=o;if(cfg.y)yh[1280*row+i]=half4(o);}}
 }
 // Up to four projections of the same input in one dispatch. cfg[s] = {K,N,row stride,type}.
 // ctl = {segments, token rows, conv on segment 0, 0}. The conv epilogue matches conv38 exactly.
@@ -118,7 +121,7 @@ kernel void mgemv38(device const uchar *w0 [[buffer(0)]],device const uchar *w1 
     device const uchar *w=s==0?w0:s==1?w1:s==2?w2:w3;device float *y=s==0?y0:s==1?y1:s==2?y2:y3;
     uint4 c=cfg[s];
     float out[2];
-    for(uint r=0;r<ctl.y;r++)out[r]=mvany(c.w,w+size_t(row)*c.z,x+r*c.x,c.x,lane);
+    if(ctl.y==2)mvany2(c.w,w+size_t(row)*c.z,x,c.x,lane,out);else out[0]=mvany(c.w,w+size_t(row)*c.z,x,c.x,lane);
     if(lane)return;
     if(s==0 && ctl.z){
         uint i=row;float4 v=float4(hist[i],hist[10240+i],hist[20480+i],out[0]);
@@ -134,12 +137,12 @@ kernel void mgemv38(device const uchar *w0 [[buffer(0)]],device const uchar *w1 
 }
 // ff = silu(gate x) * (up x), cfg[0]/cfg[1] for gate/up.
 kernel void gateup38(device const uchar *wg [[buffer(0)]],device const uchar *wu [[buffer(1)]],device const float *x [[buffer(2)]],device float *y [[buffer(3)]],
-    constant uint4 *cfg [[buffer(4)]],constant uint4 &ctl [[buffer(5)]],uint gid [[thread_position_in_grid]]){
+    constant uint4 *cfg [[buffer(4)]],constant uint4 &ctl [[buffer(5)]],device const half *xh [[buffer(6)]],uint gid [[thread_position_in_grid]]){
     uint row=gid/32,lane=gid%32;uint4 g=cfg[0],u=cfg[1];if(row>=g.y)return;
-    for(uint r=0;r<ctl.y;r++){
-        float a=mvany(g.w,wg+size_t(row)*g.z,x+r*g.x,g.x,lane),b=mvany(u.w,wu+size_t(row)*u.z,x+r*u.x,u.x,lane);
-        if(!lane)y[r*g.y+row]=a*sigmoid38(a)*b;
-    }
+    float a[2],b[2];
+    if(ctl.y==2){mvany2(g.w,wg+size_t(row)*g.z,x,g.x,lane,a);mvany2(u.w,wu+size_t(row)*u.z,x,u.x,lane,b);}
+    else{a[0]=mvany(g.w,wg+size_t(row)*g.z,x,g.x,lane);b[0]=mvany(u.w,wu+size_t(row)*u.z,x,u.x,lane);}
+    if(!lane)for(uint r=0;r<ctl.y;r++)y[r*g.y+row]=a[r]*sigmoid38(a[r])*b[r];
 }
 // DeltaNet update fused with the gated RMS norm: one 1024-thread group per value head and row.
 // Each SIMD group owns four value columns. Matches delta38 then gate38 arithmetic.
@@ -164,5 +167,30 @@ kernel void deltagate38(device const float4 *x,device const float *a,device cons
         float4 v=float4(outv[4*l],outv[4*l+1],outv[4*l+2],outv[4*l+3]);
         v*=rsqrt(simd_sum(dot(v,v))/128+1e-6f);
         uint i=h*32+l;((device float4 *)y)[i]=v*nw[l]*z[i]/(1+exp(-z[i]));
+    }
+}
+// Token-indexed embedding for GPU-resident greedy decode. cfg = {type,row bytes,slot,0}.
+kernel void embedi38(device const uchar *base,device const int *slots,device float *x,constant uint4 &cfg,uint i [[thread_position_in_grid]]) {
+    device const uchar *p=base+size_t(slots[cfg.z])*cfg.y;
+    if(cfg.x==8){p+=34*(i/32);x[i]=scale16(p)*float(as_type<char>(p[2+i%32]));return;}
+    p+=144*(i/256); uint j=(i/32)%8;
+    device const uchar *s=p+4;
+    uint d=j<4?s[j]&63:(s[j+4]&15)+16*(s[j-4]>>6);
+    uint m=j<4?s[j+4]&63:(s[j+4]>>4)+16*(s[j]>>6);
+    uint q=(p[16+i%256/64*32+i%32]>>(4*(j%2)))&15;
+    x[i]=scale16(p)*d*q-scale16(p+2)*m;
+}
+// First index of the maximum, like the host loop. One 1024-thread group.
+kernel void argmax38(device const float *v,device int *slots,constant uint4 &cfg,uint tid [[thread_index_in_threadgroup]],uint sg [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]){
+    threadgroup float bv[32];threadgroup int bi[32];
+    float best=-INFINITY;int idx=0x7fffffff;
+    for(uint j=tid;j<248320;j+=1024){float s=v[j];if(s>best){best=s;idx=j;}}
+    for(uint o=16;o;o/=2){float b2=simd_shuffle_down(best,o);int i2=simd_shuffle_down(idx,o);if(b2>best||(b2==best&&i2<idx)){best=b2;idx=i2;}}
+    if(!lane){bv[sg]=best;bi[sg]=idx;}
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if(sg==0){
+        best=bv[lane];idx=bi[lane];
+        for(uint o=16;o;o/=2){float b2=simd_shuffle_down(best,o);int i2=simd_shuffle_down(idx,o);if(b2>best||(b2==best&&i2<idx)){best=b2;idx=i2;}}
+        if(!lane)slots[cfg.x]=idx;
     }
 }

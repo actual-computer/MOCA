@@ -90,7 +90,7 @@ def engine_env():
 
 def engine_args(prompt, system=None, image=None, n=1024, temp=0.0, top_p=1.0, think=False, spec=True, bench=False):
     if QWEN:
-        return [ENGINE, QDIR, QUANT, "chat", QTOK, str(n), system or "", image or "", prompt, str(int(think)), str(int(spec and os.environ.get("MOCA_QWEN_SPEC") == "1"))]
+        return [ENGINE, QDIR, QUANT, "chat", QTOK, str(n), system or "", image or "", prompt, str(int(think)), str(int(spec and os.environ.get("MOCA_QWEN_SPEC", "1") != "0"))]
     a = [ENGINE, "--model", PACKED, "--hf-dir", HF_DIR, "--prompt", prompt, "--n", str(int(n))]
     if system: a += ["--system", system]
     if image: a += ["--image", image]

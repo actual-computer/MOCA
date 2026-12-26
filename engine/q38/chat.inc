@@ -28,6 +28,11 @@ static int chat(char **args){
     double t2=NSProcessInfo.processInfo.systemUptime;
     int made=0,promptCount=pos+1,accepted=0,attempts=0;
     int spec=atoi(args[10]) && mtpInit(args[1],limit);
+    if(!spec && !getenv("Q38_SYNC")){
+        int *out=calloc(limit+1,sizeof(int));made=greedy(token,pos,limit,out,NULL,1);
+        if(made && (out[made-1]==248046 || out[made-1]==248044))made--;
+        for(int i=0;i<made;i++)tokens[i]=out[i];free(out);
+    }else
     while(made<limit){
         int verify=draft>=0;
         step(token,pos++,1);token=best(0);
