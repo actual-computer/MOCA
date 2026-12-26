@@ -109,3 +109,22 @@ kernel void flash38(device const float *q,device const float *k,device const flo
     simdgroup_barrier(mem_flags::mem_device);
     for(uint i=lane;i<2048;i+=32){uint r=i/256,d=i%256;if(t0+r<cfg.y)Y[r*6144+d]*=sigmoid38(Q[r*12288+256+d]);}
 }
+
+// Normalize every key-head q and k once per prompt row (q also takes the 1/sqrt(128) scale).
+kernel void qknorm38(device float4 *x,uint i [[thread_position_in_grid]]){
+    uint row=i/1024,h=(i/32)%32,l=i%32;device float4 *p=x+row*2560+h*32+l;
+    float4 v=*p;float s=rsqrt(max(simd_sum(dot(v,v)),1e-12f));*p=v*(h<16?s*rsqrt(128.0f):s);
+}
+kernel void scann38(device const float4 *x,device const float *a,device const float *b,device const float *bias,device const float *neg,device float4 *state,device float *y,constant uint &rows,uint i [[thread_position_in_grid]]){
+    uint col=i/32,h=col/128,l=i%32;
+    float4 v=state[i];
+    for(uint t=0;t<rows;t++){
+        float4 q=x[(h%16)*32+l],k=x[512+(h%16)*32+l];
+        float u=a[t*48+h]+bias[h];
+        v*=exp(neg[h]*(max(u,0.0f)+log(1+exp(-abs(u)))));
+        v+=k*(sigmoid38(b[t*48+h])*(x[1024+col/4][col%4]-simd_sum(dot(v,k))));
+        float s=simd_sum(dot(v,q));if(!l)y[t*6144+col]=s;
+        x+=2560;
+    }
+    state[i]=v;
+}

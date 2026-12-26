@@ -249,9 +249,14 @@ int main(int argc,char **argv){@autoreleasepool {
         token=atoi(argv[i]);if(token<0 || token>=248320)return 2;
         ids[i-5]=token;
     }
-    double pre=NSProcessInfo.processInfo.systemUptime;
+    if(pos && getenv("Q38_WARM")){
+        // Touch every weight page once, then restore an empty recurrent state.
+        prompt(ids,pos);
+        for(int l=0;l<64;l++)if(l%4!=3){memset(history[l].b.contents,0,30720*4);memset(state[l].b.contents,0,6144*128*4);}
+    }
+    double pre=NSProcessInfo.processInfo.systemUptime;gpuSeconds=0;
     if(pos)prompt(ids,pos);
-    fprintf(stderr,"prefill %d %.4f s\n",pos,NSProcessInfo.processInfo.systemUptime-pre);
+    fprintf(stderr,"prefill %d %.4f s gpu %.4f s\n",pos,NSProcessInfo.processInfo.systemUptime-pre,gpuSeconds);
     double start=NSProcessInfo.processInfo.systemUptime;
     if(!getenv("Q38_SYNC")){
         gpu+=step(token,pos++,1);float *v=logits.b.contents;

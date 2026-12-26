@@ -1,19 +1,22 @@
 // Chunk-local scratch is separate from the greedy path. Padding never advances state.
 static View halfScratch;
 static int halfGemm;
+static void matrices(View *ws,View *rs,int count,View input,unsigned rows){
+    // One half copy of the activations feeds every weight; column tiles are concatenated.
+    uint32_t cfg[16]={0},tiles=0;
+    for(int j=0;j<count;j++){const QTensor *t=ws[j].t;cfg[4*j]=t->dim[0];cfg[4*j+1]=t->dim[1];cfg[4*j+2]=t->bytes/t->dim[1];cfg[4*j+3]=t->type;tiles+=(cfg[4*j+1]+63)/64;}
+    for(int j=count;j<4;j++)cfg[4*j+1]=1u<<30;
+    RUN(tohalf38,rows*cfg[0]/4,NULL,input,halfScratch);
+    profTag=ws[0].t->name;profMark(@"gemm38");profTag=NULL;
+    [enc setComputePipelineState:pipes[@"gemm38"]];
+    [enc setBuffer:ws[0].b offset:ws[0].off atIndex:0];[enc setBuffer:halfScratch.b offset:0 atIndex:1];[enc setBuffer:rs[0].b offset:rs[0].off atIndex:2];
+    [enc setBytes:cfg length:64 atIndex:3];uint32_t ctl[]={rows,0,0,0};[enc setBytes:ctl length:16 atIndex:4];
+    for(int j=1;j<4;j++){View w2=ws[j<count?j:0],r2=rs[j<count?j:0];[enc setBuffer:w2.b offset:w2.off atIndex:3+2*j];[enc setBuffer:r2.b offset:r2.off atIndex:4+2*j];}
+    [enc dispatchThreadgroups:MTLSizeMake(tiles,(rows+127)/128,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
+}
 static void matrix(View w,View input,View result,unsigned rows){
     const QTensor *t=w.t;
-    if(halfGemm){
-        uint32_t shape[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],t->type};
-        RUN(tohalf38,rows*shape[0]/4,NULL,input,halfScratch);
-        profTag=t->name;profMark(@"gemm38");profTag=NULL;
-        [enc setComputePipelineState:pipes[@"gemm38"]];
-        [enc setBuffer:w.b offset:w.off atIndex:0];[enc setBuffer:halfScratch.b offset:0 atIndex:1];
-        [enc setBuffer:result.b offset:result.off atIndex:2];[enc setBytes:shape length:16 atIndex:3];[enc setBytes:&rows length:4 atIndex:4];
-        [enc dispatchThreadgroups:MTLSizeMake((shape[1]+63)/64,(rows+127)/128,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
-        return;
-    }
-    uint32_t shape[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],t->type};
+    if(halfGemm){View ws[]={w},rs[]={result};matrices(ws,rs,1,input,rows);return;}
     if(!getenv("Q38_SIMD") && !getenv("Q38_OLDVIS")){
         uint32_t shape[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],t->type};
         profTag=t->name;profMark(@"gemmf38");profTag=NULL;
@@ -23,6 +26,7 @@ static void matrix(View w,View input,View result,unsigned rows){
         [enc dispatchThreadgroups:MTLSizeMake((shape[1]+63)/64,(rows+127)/128,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
         return;
     }
+    uint32_t shape[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],t->type};
     BOOL mpp=!getenv("Q38_SIMD");
     profTag=t->name;profMark(mpp?@"mpp38":@"mm38");profTag=NULL;
     [enc setComputePipelineState:pipes[mpp?@"mpp38":@"mm38"]];
@@ -53,26 +57,26 @@ static void prompt(const int *ids,unsigned length){
             RUN(rms,32*m,NULL,input,W("attn_norm.weight"),norm);
             if(l%4==3){
                 View k=at(keys[l],pos*4096),v=at(values[l],pos*4096);
-                matrix(W("attn_q.weight"),norm,query,m);matrix(W("attn_k.weight"),norm,k,m);matrix(W("attn_v.weight"),norm,v,m);
+                {View ws[]={W("attn_q.weight"),W("attn_k.weight"),W("attn_v.weight")},rs[]={query,k,v};matrices(ws,rs,3,norm,m);}
                 uint32_t cfg[]={512,pos,visionBase,visionGrid};RUN(rope38,768*m,cfg,query,W("attn_q_norm.weight"));
                 cfg[0]=256;RUN(rope38,128*m,cfg,k,W("attn_k_norm.weight"));
                 if(getenv("Q38_OLDATT")){cfg[0]=pos+1;RUN(att38,768*m,cfg,query,keys[l],values[l],result);}
                 else{
-                    uint32_t fc[]={pos,m,0,0};BOOL fm=!getenv("Q38_SIMDATT");profMark(fm?@"flashmpp38":@"flash38");[enc setComputePipelineState:pipes[fm?@"flashmpp38":@"flash38"]];
+                    uint32_t fc[]={pos,m,0,0};BOOL fm=!getenv("Q38_SIMDATT");NSString *fk=@"flashmpp38";profMark(fm?fk:@"flash38");[enc setComputePipelineState:pipes[fm?fk:@"flash38"]];
                     View fa[]={query,keys[l],values[l],result};for(int j=0;j<4;j++)[enc setBuffer:fa[j].b offset:fa[j].off atIndex:j];
                     [enc setBytes:fc length:16 atIndex:4];if(fm)[enc dispatchThreadgroups:MTLSizeMake((m+31)/32,24,1) threadsPerThreadgroup:MTLSizeMake(128,1,1)];else [enc dispatchThreadgroups:MTLSizeMake((m+7)/8,4,1) threadsPerThreadgroup:MTLSizeMake(192,1,1)];
                 }
                 matrix(W("attn_output.weight"),result,res,m);
             }else{
-                matrix(W("attn_qkv.weight"),norm,query,m);matrix(W("attn_gate.weight"),norm,gate,m);
-                matrix(W("ssm_alpha.weight"),norm,alpha,m);matrix(W("ssm_beta.weight"),norm,beta,m);
+                {View ws[]={W("attn_qkv.weight"),W("attn_gate.weight"),W("ssm_alpha.weight"),W("ssm_beta.weight")},rs[]={query,gate,alpha,beta};matrices(ws,rs,4,norm,m);}
                 RUN(convscan38,10240,nr,query,history[l],W("ssm_conv1d.weight"));
-                RUN(scan38,196608,nr,query,alpha,beta,W("ssm_dt.bias"),W("ssm_a"),state[l],result);
+                if(getenv("Q38_OLDSCAN"))RUN(scan38,196608,nr,query,alpha,beta,W("ssm_dt.bias"),W("ssm_a"),state[l],result);
+                else{RUN(qknorm38,32*32*m,NULL,query);RUN(scann38,196608,nr,query,alpha,beta,W("ssm_dt.bias"),W("ssm_a"),state[l],result);}
                 RUN(gate38,1536*m,NULL,result,W("ssm_norm.weight"),gate);
                 matrix(W("ssm_out.weight"),result,res,m);
             }
             RUN(add38,5120*m,NULL,input,res);RUN(rms,32*m,NULL,input,W("post_attention_norm.weight"),norm);
-            matrix(W("ffn_gate.weight"),norm,f,m);matrix(W("ffn_up.weight"),norm,u,m);
+            {View ws[]={W("ffn_gate.weight"),W("ffn_up.weight")},rs[]={f,u};matrices(ws,rs,2,norm,m);}
             RUN(swiglu,17408*m,NULL,f,u);matrix(W("ffn_down.weight"),f,res,m);RUN(add38,5120*m,NULL,input,res);
         }
         finish(cb);

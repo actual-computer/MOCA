@@ -50,9 +50,16 @@ inline void deq16(device const uchar *row,uint type,uint k0,threadgroup half *ds
 }
 kernel void tohalf38(device const float4 *x,device half4 *y,uint i [[thread_position_in_grid]]){y[i]=half4(x[i]);}
 // 128 rows x 64 columns per threadgroup, half activations, FP32 accumulation.
-kernel void gemm38(device const uchar *w,device half *input,device float *out,constant uint4 &cfg,constant uint &rows,uint2 tile [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]]){
+// Up to four weights of the same input in one dispatch: column tiles are concatenated.
+kernel void gemm38(device const uchar *w0 [[buffer(0)]],device half *input [[buffer(1)]],device float *out0 [[buffer(2)]],constant uint4 *cfgs [[buffer(3)]],constant uint4 &ctl [[buffer(4)]],
+    device const uchar *w1 [[buffer(5)]],device float *out1 [[buffer(6)]],device const uchar *w2 [[buffer(7)]],device float *out2 [[buffer(8)]],device const uchar *w3 [[buffer(9)]],device float *out3 [[buffer(10)]],
+    uint2 tile [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]]){
     threadgroup half bt[4096];
-    int r=tile.y*128,c=tile.x*64,K=cfg.x,N=cfg.y;
+    uint seg=0,tx=tile.x;
+    while(seg<3 && tx>=(cfgs[seg].y+63)/64){tx-=(cfgs[seg].y+63)/64;seg++;}
+    device const uchar *w=seg==0?w0:seg==1?w1:seg==2?w2:w3;device float *out=seg==0?out0:seg==1?out1:seg==2?out2:out3;
+    uint4 cfg=cfgs[seg];uint rows=ctl.x;
+    int r=tile.y*128,c=tx*64,K=cfg.x,N=cfg.y;
     tensor<device half,dextents<int32_t,2>,tensor_inline> x(input,dextents<int32_t,2>(K,rows));
     tensor<threadgroup half,dextents<int32_t,2>,tensor_inline> b(bt,dextents<int32_t,2>(64,64));
     constexpr auto spec=matmul2d_descriptor(128,64,64,false,true,false,matmul2d_descriptor::mode::multiply_accumulate);

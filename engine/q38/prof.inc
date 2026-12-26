@@ -6,7 +6,7 @@ static id<MTLCommandBuffer> profCB;
 static unsigned profIdx;
 static char profLabels[8192][80];
 static const char *profTag;
-static double profScale=1,profBuffers,profGPU;
+static double profScale=1,profBuffers,profGPU,gpuSeconds;
 static NSMutableDictionary<NSString *,NSMutableArray *> *profTotals;
 static void profReport(void){
     if(!profTotals.count)return;
@@ -53,6 +53,7 @@ static void profMark(NSString *name){
 static void finish(id<MTLCommandBuffer> cb){
     [enc endEncoding];enc=nil;[cb commit];[cb waitUntilCompleted];
     if(cb.error){NSLog(@"%@",cb.error);exit(1);}
+    gpuSeconds+=cb.GPUEndTime-cb.GPUStartTime;
     if(profOn>0 && profIdx){
         NSData *data=[profSB resolveCounterRange:NSMakeRange(0,2*profIdx)];
         const MTLCounterResultTimestamp *t=data.bytes;
