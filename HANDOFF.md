@@ -1,6 +1,6 @@
 # Experimental Qwen3.8-27B on M5
 
-This backend is not a replacement for the default Nemotron path. Vision accuracy and throughput remain below target. Use a trusted local model directory. `pull` validates file presence and downloads the checksum-pinned tokenizer only, not the weights.
+This backend is not a replacement for the default Nemotron path. Current numbers and the hillclimb log are in NOTES-Q38.md: Q4 decode is about 88% of roofline, and vision matches the FP32 golden to rel-L2 4.3e-6 (`engine/q38/vision-gold.sh`). Use a trusted local model directory. `pull` validates file presence and downloads the checksum-pinned tokenizer only, not the weights.
 
 ```sh
 make qwen
@@ -10,9 +10,9 @@ export MOCA_QWEN_DIR="$HOME/Library/Application Support/actual/models"
 ./moca serve --model qwen3.8-27b --port 19838
 ```
 
-Supply `qwen3.8-27b-Q4_K_M-00001-of-00002.gguf` and its second shard, `mmproj-qwen3.8-27b-BF16.gguf` for one image, and `mtp-qwen3.8-27b-Q8_0.gguf` for optional `MOCA_QWEN_SPEC=1`. For fidelity use `MOCA_QWEN_QUANT=Q8_0` and the matching split files. Set `MOCA_QWEN_TOKENIZER` for offline use. The 32/48 GiB checks are provisional, not verified minimums. The chat path is greedy, buffers decoded output, and shares a 32768-token budget across prompt, image and response.
+Supply `qwen3.8-27b-Q4_K_M-00001-of-00002.gguf` and its second shard, `mmproj-qwen3.8-27b-BF16.gguf` for one image, and `mtp-qwen3.8-27b-Q8_0.gguf` for MTP speculation, which is on by default when the file is present (`MOCA_QWEN_SPEC=0` disables it). For fidelity use `MOCA_QWEN_QUANT=Q8_0` and the matching split files. Set `MOCA_QWEN_TOKENIZER` for offline use. The 32/48 GiB checks are provisional, not verified minimums. The chat path is greedy, buffers decoded output, and shares a 32768-token budget across prompt, image and response.
 
-The host maps GGUF read-only and compiles adjacent Metal sources at runtime. Every fourth block uses gated grouped-query attention; the others scan DeltaNet state. Batched projections use MPP, with `Q38_SIMD=1` for comparison. The vision encoder merges 2x2 patches. The draft head uses generated history only. Verification computes a second row, publishing alternate convolution and recurrent buffers only on acceptance. It does not guarantee a speedup.
+The host maps GGUF read-only and compiles adjacent Metal sources at runtime. Every fourth block uses gated grouped-query attention; the others scan DeltaNet state. Batched projections use MPP, with `Q38_SIMD=1` for comparison. The vision encoder merges 2x2 patches. The draft head uses generated history only. Verification computes a second row, publishing alternate convolution and recurrent buffers only on acceptance. Verify projections are compiled without fast math so accepted rows equal greedy byte for byte (`make test-qwen` checks rollback). Speed table: `bash bench/gpulock.sh uv run --no-project python engine/q38/timing.py MODEL_DIR IMAGE` from engine/q38.
 
 ## UI evaluation
 
