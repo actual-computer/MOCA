@@ -39,6 +39,57 @@ inline float q6dot(device const uchar *p,device const float *x,uint lane) {
     }
     return scale16(p+208)*v;
 }
+// Q6_K, 16 lanes per block: lane t owns positions 4u..4u+3 of every 32-group in half t/8.
+inline float q6dot2(device const uchar *p,device const float *x,uint t){
+    uint h=t/8,u=t%8,l=4*u;
+    device const ushort *ql0=(device const ushort *)(p+64*h+l),*ql1=(device const ushort *)(p+64*h+32+l);
+    device const ushort *qh=(device const ushort *)(p+128+32*h+l);
+    uint a=uint(ql0[0])|(uint(ql0[1])<<16),b=uint(ql1[0])|(uint(ql1[1])<<16),c=uint(qh[0])|(uint(qh[1])<<16);
+    device const char *sc=(device const char *)(p+192+8*h+u/4);
+    device const float4 *z=(device const float4 *)(x+128*h+l);
+    float sum=0;
+    for(uint q=0;q<4;q++){
+        uint lo=((q&1)?b:a)>>((q&2)?4:0);
+        uint v=(lo&0x0f0f0f0fu)|(((c>>(2*q))&0x03030303u)<<4);
+        float4 f=float4(as_type<uchar4>(v))-32;
+        sum+=float(sc[2*q])*dot(f,z[8*q]);
+    }
+    return scale16(p+208)*sum;
+}
+// Q4_K, 8 lanes per block: lane t owns 16 qs bytes (32 weights) of group t/2.
+inline float q4dot8(device const uchar *p,device const float *x,uint t){
+    uint g=t/2,hf=t%2,j=2*g;device const uchar *s=p+4;
+    uint2 a,b;
+    if(j<4){a=uint2(s[j],s[j+1])&63u;b=uint2(s[j+4],s[j+5])&63u;}
+    else{uint2 u=uint2(s[j+4],s[j+5]);a=(u&15u)|((uint2(s[j-4],s[j-3])>>6)<<4);b=(u>>4)|((uint2(s[j],s[j+1])>>6)<<4);}
+    device const uchar4 *qv=(device const uchar4 *)(p+16+32*g+16*hf);
+    device const float4 *z=(device const float4 *)(x+64*g+16*hf);
+    float2 q=0,m=0;
+    for(uint u=0;u<4;u++){
+        uchar4 v=qv[u];float4 lo=z[u],hi=z[8+u];
+        q+=float2(dot(float4(v&15),lo),dot(float4(v>>4),hi));
+        m+=float2(lo.x+lo.y+lo.z+lo.w,hi.x+hi.y+hi.z+hi.w);
+    }
+    return scale16(p)*dot(float2(a),q)-scale16(p+2)*dot(float2(b),m);
+}
+// Q6_K, 8 lanes per block: lane t owns positions 8u..8u+7 of every 32-group in half t/4.
+inline float q6dot8(device const uchar *p,device const float *x,uint t){
+    uint h=t/4,u=t%4,l=8*u;
+    device const ushort *ql0=(device const ushort *)(p+64*h+l),*ql1=(device const ushort *)(p+64*h+32+l);
+    device const ushort *qh=(device const ushort *)(p+128+32*h+l);
+    device const char *sc=(device const char *)(p+192+8*h+u/2);
+    device const float4 *z=(device const float4 *)(x+128*h+l);
+    float sum=0;
+    for(uint e=0;e<2;e++){
+        uint a=uint(ql0[2*e])|(uint(ql0[2*e+1])<<16),b=uint(ql1[2*e])|(uint(ql1[2*e+1])<<16),c=uint(qh[2*e])|(uint(qh[2*e+1])<<16);
+        for(uint q=0;q<4;q++){
+            uint lo=((q&1)?b:a)>>((q&2)?4:0);
+            uint v=(lo&0x0f0f0f0fu)|(((c>>(2*q))&0x03030303u)<<4);
+            sum+=float(sc[2*q])*dot(float4(as_type<uchar4>(v))-32,z[8*q+e]);
+        }
+    }
+    return scale16(p+208)*sum;
+}
 template<uint T> inline float mv(device const uchar *w,device const float *x,uint k,uint lane) {
     float sum=0;
     if(T==8) {
@@ -49,8 +100,12 @@ template<uint T> inline float mv(device const uchar *w,device const float *x,uin
             sum+=scale16(p)*(dot(float4(as_type<char4>(short2(v[0],v[1]))),z[0])+dot(float4(as_type<char4>(short2(v[2],v[3]))),z[1]));
         }
     } else {
-        if(T==12) {
-            for(uint i=lane/16;i<k/256;i+=2) sum+=q4dot(w+i*144,x+i*256,lane%16);
+        if(T==12 || T==13) {
+            for(uint i=lane/8;i<k/256;i+=4) sum+=q4dot8(w+i*144,x+i*256,lane%8);
+        } else if(T==13) {
+            for(uint i=lane/8;i<k/256;i+=4) sum+=q6dot8(w+i*210,x+i*256,lane%8);
+        } else if(T==14) {
+            for(uint i=lane/8;i<k/256;i+=4) sum+=q6dot8(w+i*210,x+i*256,lane%8);
         } else for(uint i=0;i<k/256;i++) sum+=q6dot(w+i*210,x+i*256,lane);
     }
     return simd_sum(sum);
@@ -66,3 +121,32 @@ GEMV(gemv14,14,false)
 GEMV(pair8,8,true)
 GEMV(pair12,12,true)
 GEMV(pair14,14,true)
+// Q4_K with NR rows per SIMD group: activations are loaded once per block for all rows.
+template<uint NR> inline void q4rows(device const uchar *w,uint stride,device const float *x,uint k,uint lane,thread float *out){
+    uint pair=(lane%16)/4,i=lane%4,j=2*pair;
+    for(uint r=0;r<NR;r++)out[r]=0;
+    for(uint blk=lane/16;blk<k/256;blk+=2){
+        device const float4 *z=(device const float4 *)(x+blk*256)+pair*16+2*i;
+        float4 z0=z[0],z1=z[1],z8=z[8],z9=z[9];
+        float2 m=float2(dot(z0+z1,float4(1)),dot(z8+z9,float4(1)));
+        for(uint r=0;r<NR;r++){
+            device const uchar *p=w+r*stride+blk*144;device const uchar *s=p+4;
+            uint2 a,b;
+            if(j<4){a=uint2(s[j],s[j+1])&63u;b=uint2(s[j+4],s[j+5])&63u;}
+            else{uint2 u=uint2(s[j+4],s[j+5]);a=(u&15u)|((uint2(s[j-4],s[j-3])>>6)<<4);b=(u>>4)|((uint2(s[j],s[j+1])>>6)<<4);}
+            device const uchar4 *qv=(device const uchar4 *)(p+16)+2*(lane%16);
+            uchar4 v0=qv[0],v1=qv[1];
+            float2 q=float2(dot(float4(v0&15),z0)+dot(float4(v1&15),z1),dot(float4(v0>>4),z8)+dot(float4(v1>>4),z9));
+            out[r]+=scale16(p)*dot(float2(a),q)-scale16(p+2)*dot(float2(b),m);
+        }
+    }
+}
+template<uint NR> kernel void gemv12n(device const uchar *w [[buffer(0)]],device const float *x [[buffer(1)]],device float *y [[buffer(2)]],constant uint4 &cfg [[buffer(3)]],uint2 tid [[thread_position_in_grid]]){
+    uint row=tid.x/32*NR,lane=tid.x%32;if(row>=cfg.y)return;
+    float o[NR];q4rows<NR>(w+size_t(row)*cfg.z,cfg.z,x+tid.y*cfg.x,cfg.x,lane,o);
+    for(uint r=0;r<NR;r++){float s=simd_sum(o[r]);if(!lane)y[tid.y*cfg.y+row+r]=s;}
+}
+template [[host_name("gemv12x2")]] kernel void gemv12n<2>(device const uchar *,device const float *,device float *,constant uint4 &,uint2);
+template [[host_name("gemv12x4")]] kernel void gemv12n<4>(device const uchar *,device const float *,device float *,constant uint4 &,uint2);
+GEMV(gemv15,15,false)
+GEMV(gemv13,13,false)

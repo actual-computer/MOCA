@@ -58,3 +58,19 @@ static int mmtest(const char *dir,const char *quant){
     }
     return 0;
 }
+// Bandwidth of one projection family over all layers (distinct weights, no cache reuse).
+static int gemvbench(const char *dir,const char *quant,const char *suffix,const char *kernel){
+    init(dir,quant,8);double best=1e9;size_t bytes=0;
+    for(int rep=0;rep<7;rep++){
+        id<MTLCommandBuffer> cb=[queue commandBuffer];enc=begin(cb);bytes=0;
+        for(int l=0;l<64;l++){
+            const QTensor *t0=NULL;for(int i=0;i<2&&!t0;i++){char nm[128];snprintf(nm,sizeof nm,"blk.%d.%s",l,suffix);t0=q_find(&shards[i],nm);}
+            if(!t0)continue;{const char *f=getenv("Q38_BTYPE");if(f&&(int)t0->type!=atoi(f))continue;}View w=tensor(l,suffix);bytes+=w.t->bytes;
+            if(!strcmp(kernel,"default"))mv(w,n,ff);
+            else{const QTensor *t=w.t;uint32_t cfg[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],1};View args[]={w,n,ff};
+                unsigned nr=strstr(kernel,"x4")?4:strstr(kernel,"x2")?2:1;dispatch(@(kernel),32*cfg[1]/nr,groupSize,cfg,3,args);}
+        }
+        finish(cb);double s=cb.GPUEndTime-cb.GPUStartTime;if(s<best)best=s;
+    }
+    printf("%s %s %.1f MB best %.3f ms %.1f GB/s\n",suffix,kernel,bytes/1e6,best*1e3,bytes/best/1e9);return 0;
+}
