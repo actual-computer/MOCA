@@ -2,7 +2,15 @@
 # no-GPU-weights checks. Engine-only targets: make -C engine [METAL=0], make -C metal.
 .PHONY: all engine metal toks cpu test test-tiny test-toks test-cli test-serve test-rollback check-verbatim clean submodules
 
-all: engine
+all: engine qwen
+
+.PHONY: qwen test-qwen
+qwen: toks
+	$(MAKE) -C engine/q38 qrun
+
+test-qwen: qwen
+	$(MAKE) -C engine/q38 gate QUANT=Q4_K_M
+	$(MAKE) -C engine/q38 gate QUANT=Q8_0
 
 submodules:
 	@test -f third_party/toks/Makefile || git submodule update --init --recursive

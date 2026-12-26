@@ -42,7 +42,13 @@ kernel void rope38(device float *x,device const float *w,constant uint4 &cfg,uin
     uint h=i/32,l=i%32;x+=h*cfg.x;uint t=h/(cfg.x==512?24:4);
     float s=0;for(uint j=l;j<256;j+=32)s+=x[j]*x[j];
     float a=rsqrt(simd_sum(s)/256+1e-6f);
-    float theta=float(t+cfg[1+(l%3==1 && l<33?1:l%3==2 && l<30?2:0)])*pow(1e7f,-float(l)/32);
+    uint pos=t+cfg.y,width=cfg.w&65535,height=cfg.w>>16;
+    if(width && pos>=cfg.z){
+        uint index=pos-cfg.z;
+        if(index<width*height)pos=cfg.z+(l%3==1?index/width:l%3==2 && l<30?index%width:0);
+        else pos=pos-width*height+max(width,height);
+    }
+    float theta=float(pos)*pow(1e7f,-float(l)/32);
     float u=x[l]*a*w[l],v=x[l+32]*a*w[l+32];
     x[l]=u*cos(theta)-v*sin(theta);x[l+32]=v*cos(theta)+u*sin(theta);
     for(uint j=l+64;j<256;j+=32)x[j]*=a*w[j];

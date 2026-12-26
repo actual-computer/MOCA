@@ -17,13 +17,18 @@ static void prompt(const int *ids,unsigned length){
         unsigned m=MIN(length-pos,BLOCK);
         uint32_t nr[]={m,0,0,0},type[]={ew.t->type,0,0,0};
         id<MTLCommandBuffer> cb=[queue commandBuffer];enc=[cb computeCommandEncoder];
-        for(unsigned j=0;j<m;j++)RUN(embed,5120,type,at(ew,ids[pos+j]*(ew.t->bytes/248320)),at(input,j*20480));
+        for(unsigned j=0;j<m;j++){
+            if(ids[pos+j]==-1){
+                if(pos+j<imageStart || pos+j-imageStart>=imageWidth*imageHeight)exit(2);
+                memcpy((char *)input.b.contents+j*20480,(char *)visual.b.contents+(pos+j-imageStart)*20480,20480);
+            }else RUN(embed,5120,type,at(ew,ids[pos+j]*(ew.t->bytes/248320)),at(input,j*20480));
+        }
         for(int l=0;l<64;l++){
             RUN(rms,32*m,NULL,input,W("attn_norm.weight"),norm);
             if(l%4==3){
                 View k=at(keys[l],pos*4096),v=at(values[l],pos*4096);
                 matrix(W("attn_q.weight"),norm,query,m);matrix(W("attn_k.weight"),norm,k,m);matrix(W("attn_v.weight"),norm,v,m);
-                uint32_t cfg[]={512,pos,pos,pos};RUN(rope38,768*m,cfg,query,W("attn_q_norm.weight"));
+                uint32_t cfg[]={512,pos,visionBase,visionGrid};RUN(rope38,768*m,cfg,query,W("attn_q_norm.weight"));
                 cfg[0]=256;RUN(rope38,128*m,cfg,k,W("attn_k_norm.weight"));
                 cfg[0]=pos+1;RUN(att38,768*m,cfg,query,keys[l],values[l],result);
                 matrix(W("attn_output.weight"),result,res,m);
