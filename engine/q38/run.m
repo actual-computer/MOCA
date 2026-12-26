@@ -36,7 +36,7 @@ static View x,n,q,z,a,b,o,tmp,ff,up,logits,history[64],state[64],keys[64],values
 static void init(const char *dir,const char *quant,int cap){
     dev=MTLCreateSystemDefaultDevice();queue=[dev newCommandQueue];pipes=[NSMutableDictionary dictionary];
     NSError *err=nil;NSMutableString *src=[NSMutableString string];
-    for(NSString *file in @[@"quant.metal",@"decode.metal"]){NSString *s=[NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:&err];if(!s){NSLog(@"%@",err);exit(1);}[src appendString:s];}
+    for(NSString *file in @[@"quant.metal",@"decode.metal",@"prefill.metal"]){NSString *s=[NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:&err];if(!s){NSLog(@"%@",err);exit(1);}[src appendString:s];}
     id<MTLLibrary> lib=[dev newLibraryWithSource:src options:nil error:&err];if(!lib){NSLog(@"%@",err);exit(1);}
     for(NSString *name in lib.functionNames){id ps=[dev newComputePipelineStateWithFunction:[lib newFunctionWithName:name] error:&err];if(!ps){NSLog(@"%@",err);exit(1);}pipes[name]=ps;}
     for(int i=0;i<2;i++){
@@ -76,15 +76,19 @@ static double step(int token,int pos,int output){@autoreleasepool {
     if(output){RUN(rms,32,NULL,x,tensor(-1,"output_norm.weight"),n);mv(tensor(-1,"output.weight"),n,logits);}
     [enc endEncoding];enc=nil;[cb commit];[cb waitUntilCompleted];if(cb.error){NSLog(@"%@",cb.error);exit(1);}return cb.GPUEndTime-cb.GPUStartTime;
 }}
+#include "prompt.inc"
 int main(int argc,char **argv){@autoreleasepool {
     if(argc<6)return 2;
-    int gen=atoi(argv[3]);if(gen<1 || gen+argc>32768)return 2;
-    init(argv[1],argv[2],argc+gen);
-    int pos=0,token=0;double gpu=0;
+    int gen=atoi(argv[3]);if(gen<1 || gen>65536 || argc>65536)return 2;
+    init(argv[1],argv[2],argc+gen+32);
+    int pos=argc-6,token=0,ids[65536];double gpu=0;
     for(int i=5;i<argc;i++){
         token=atoi(argv[i]);if(token<0 || token>=248320)return 2;
-        if(i<argc-1)step(token,pos++,0);
+        ids[i-5]=token;
     }
+    double pre=NSProcessInfo.processInfo.systemUptime;
+    if(pos)prompt(ids,pos);
+    fprintf(stderr,"prefill %d %.4f s\n",pos,NSProcessInfo.processInfo.systemUptime-pre);
     double start=NSProcessInfo.processInfo.systemUptime;
     for(int i=0;i<gen;i++){
         gpu+=step(token,pos++,1);float *v=logits.b.contents;

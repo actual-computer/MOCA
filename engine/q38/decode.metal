@@ -9,7 +9,8 @@ kernel void embed(device const uchar *p,device float *x,constant uint &type,uint
     uint q=(p[16+i%256/64*32+i%32]>>(4*(j%2)))&15;
     x[i]=scale16(p)*d*q-scale16(p+2)*m;
 }
-kernel void rms(device const float4 *x,device const float4 *w,device float4 *y,uint l [[thread_index_in_simdgroup]]) {
+kernel void rms(device const float4 *x,device const float4 *w,device float4 *y,uint l [[thread_index_in_simdgroup]],uint idx [[thread_position_in_grid]]) {
+    x+=1280*(idx/32);y+=1280*(idx/32);
     float s=0;
     for(uint i=l;i<1280;i+=32)s+=dot(x[i],x[i]);
     float a=rsqrt(simd_sum(s)/5120+1e-6f);
@@ -38,18 +39,18 @@ kernel void gate38(device float4 *x,device const float4 *w,device const float4 *
     x[i]=v*w[i%32]*z[i]/(1+exp(-z[i]));
 }
 kernel void rope38(device float *x,device const float *w,constant uint4 &cfg,uint i [[thread_position_in_grid]]) {
-    uint h=i/32,l=i%32;x+=h*cfg.x;
+    uint h=i/32,l=i%32;x+=h*cfg.x;uint t=h/(cfg.x==512?24:4);
     float s=0;for(uint j=l;j<256;j+=32)s+=x[j]*x[j];
     float a=rsqrt(simd_sum(s)/256+1e-6f);
-    float theta=float(cfg[1+(l%3==1 && l<33?1:l%3==2 && l<30?2:0)])*pow(1e7f,-float(l)/32);
+    float theta=float(t+cfg[1+(l%3==1 && l<33?1:l%3==2 && l<30?2:0)])*pow(1e7f,-float(l)/32);
     float u=x[l]*a*w[l],v=x[l+32]*a*w[l+32];
     x[l]=u*cos(theta)-v*sin(theta);x[l+32]=v*cos(theta)+u*sin(theta);
     for(uint j=l+64;j<256;j+=32)x[j]*=a*w[j];
 }
 kernel void att38(device const float *q,device const float *k,device const float *v,device float *y,constant uint &len,uint i [[thread_position_in_grid]]) {
-    uint h=i/32,l=i%32; q+=512*h; k+=256*(h/6);v+=256*(h/6);
+    uint h=i/32%24,l=i%32,tok=i/768; q+=tok*12288+512*h;y+=tok*6144; k+=256*(h/6);v+=256*(h/6);
     float acc[8]={0};float peak=-INFINITY,sum=0;
-    for(uint t=0;t<len;t++) {
+    for(uint t=0;t<len+tok;t++) {
         float s=0;for(uint j=l;j<256;j+=32)s+=q[j]*k[1024*t+j];
         s=simd_sum(s)/16;float m=max(peak,s),a=exp(peak-m),b=exp(s-m);
         for(uint j=0;j<8;j++)acc[j]=acc[j]*a+b*v[1024*t+l+32*j];
