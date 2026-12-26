@@ -24,13 +24,13 @@ static void vision(const char *dir,const char *image){
     unsigned m=grid[0]*grid[1],cap=(m+127)&~127u;
     View input=allocv(cap*1152),norm=allocv(cap*1152),work=allocv(cap*4304),att=allocv(cap*1152),res=allocv(cap*1152);
     visual=allocv(cap/4*5120);
-    id<MTLCommandBuffer> cb=[queue commandBuffer];enc=[cb computeCommandEncoder];
+    id<MTLCommandBuffer> cb=[queue commandBuffer];enc=begin(cb);
 #define CHECK38(v,count) do { if(getenv("Q38_CHECK")){ \
-    [enc endEncoding];enc=nil;[cb commit];[cb waitUntilCompleted]; \
+    finish(cb); \
     if(cb.error){NSLog(@"%@",cb.error);exit(1);} \
     const float *data38=v.b.contents;float mx=0; \
     for(unsigned j=0;j<(count);j++){if(!isfinite(data38[j])){fprintf(stderr,"nonfinite %s index %u\n",#v,j);exit(9);}mx=fmaxf(mx,fabsf(data38[j]));} \
-    fprintf(stderr,"%s absmax %g\n",#v,mx);cb=[queue commandBuffer];enc=[cb computeCommandEncoder];} }while(0)
+    fprintf(stderr,"%s absmax %g\n",#v,mx);cb=[queue commandBuffer];enc=begin(cb);} }while(0)
     RUN(patch38,m*1152,grid,rgb,P("v.patch_embd.weight"),P("v.patch_embd.weight.1"),P("v.patch_embd.bias"),P("v.position_embd.weight"),input);
     uint32_t len[]={m,0,0,0},width[]={4304,0,0,0};
     for(int layer=0;layer<27;layer++){
@@ -45,6 +45,6 @@ static void vision(const char *dir,const char *image){
     RUN(ln38,m*32,NULL,input,P("v.post_ln.weight"),P("v.post_ln.bias"),norm);
     matrix(P("mm.0.weight"),norm,work,m/4);width[0]=4608;RUN(gelu38,m*1152,width,work,P("mm.0.bias"));
     matrix(P("mm.2.weight"),work,visual,m/4);RUN(vbias38,m/4*5120,NULL,visual,P("mm.2.bias"));
-    [enc endEncoding];enc=nil;[cb commit];[cb waitUntilCompleted];if(cb.error){NSLog(@"%@",cb.error);exit(1);}
+    finish(cb);
     fprintf(stderr,"vision %ux%u %.4f s GPU\n",imageWidth,imageHeight,cb.GPUEndTime-cb.GPUStartTime);
 }

@@ -6,10 +6,10 @@ static int tiny(void){
     View query=allocv(12288),k=allocv(2048),v=allocv(2048),y=allocv(6144);
     p=v.b.contents;p[0]=2;p[1024]=6;
     uint32_t cfg[]={2,0,0,0};
-    id<MTLCommandBuffer> cb=[queue commandBuffer];enc=[cb computeCommandEncoder];
+    id<MTLCommandBuffer> cb=[queue commandBuffer];enc=begin(cb);
     RUN(delta38,196608,NULL,data,zero,zero,zero,zero,s,out,s);
     RUN(att38,768,cfg,query,k,v,y);
-    [enc endEncoding];enc=nil;[cb commit];[cb waitUntilCompleted];
+    finish(cb);
     if(cb.error || !(fabs(((float *)out.b.contents)[0]-1/sqrt(128))<1e-6) || ((float *)y.b.contents)[0]!=2)return 1;
     puts("DeltaNet and gated attention goldens passed");return 0;
 }
@@ -40,4 +40,21 @@ static int rollback(const char *dir,const char *quant){
         if(![second isEqualToData:snapshot(2,candidate==11)])return 4;
     }
     puts("accept and reject: exact history, state, KV and logits");return 0;
+}
+// Compare the half-activation GEMM against the float-activation MPP path on real tensors.
+static int mmtest(const char *dir,const char *quant){
+    init(dir,quant,8);
+    const char *names[]={"attn_qkv.weight","ffn_gate.weight","ffn_down.weight","attn_gate.weight","ssm_alpha.weight"};
+    unsigned rows=200;View in=allocv(rows*17408),a=allocv(rows*17408),b=allocv(rows*17408);
+    halfScratch=allocv(256*17408/2);
+    for(int t=0;t<5;t++){
+        View w=tensor(0,names[t]);unsigned K=w.t->dim[0],N=w.t->dim[1];
+        float *p=in.b.contents;for(unsigned i=0;i<rows*K;i++)p[i]=sinf(i*0.37f)+0.1f*cosf(i*1.3f);
+        id<MTLCommandBuffer> cb=[queue commandBuffer];enc=begin(cb);
+        halfGemm=0;matrix(w,in,a,rows);halfGemm=1;matrix(w,in,b,rows);halfGemm=0;finish(cb);
+        double e=0,s=0;float *x=a.b.contents,*y=b.b.contents;
+        for(unsigned i=0;i<rows*N;i++){e+=(x[i]-y[i])*(double)(x[i]-y[i]);s+=x[i]*(double)x[i];}
+        printf("%s type %u K %u N %u relL2 %g a0 %g b0 %g\n",names[t],w.t->type,K,N,sqrt(e/s),x[0],y[0]);
+    }
+    return 0;
 }

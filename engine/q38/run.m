@@ -3,6 +3,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include "gguf.h"
+#include <mach/mach_time.h>
 typedef id<MTLBuffer> Buf;
 typedef struct { Buf b; size_t off; const QTensor *t; } View;
 static id<MTLDevice> dev;
@@ -35,7 +36,9 @@ static View tensor(int l,const char *suffix){
     }
     return lookup(l,suffix);
 }
+#include "prof.inc"
 static void dispatch(NSString *name,unsigned threads,unsigned group,const uint32_t *cfg,int count,View *views){
+    profMark(name);
     [enc setComputePipelineState:pipes[name]];
     for(int j=0;j<count;j++)[enc setBuffer:views[j].b offset:views[j].off atIndex:j];
     if(cfg)[enc setBytes:cfg length:16 atIndex:count];
@@ -46,7 +49,7 @@ static int draft=-1;
 static View altH[64],altS[64];
 static void mv(View w,View x,View y){
     const QTensor *t=w.t;uint32_t cfg[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],draft>=0?2:1};
-    View args[]={w,x,y};dispatch((draft>=0?(t->type==8?@"pair8":t->type==12?@"pair12":@"pair14"):(t->type==8?@"gemv8":t->type==12?@"gemv12":@"gemv14")),32*cfg[1],groupSize,cfg,3,args);
+    View args[]={w,x,y};profTag=t->name;dispatch((draft>=0?(t->type==8?@"pair8":t->type==12?@"pair12":@"pair14"):(t->type==8?@"gemv8":t->type==12?@"gemv12":@"gemv14")),32*cfg[1],groupSize,cfg,3,args);profTag=NULL;
 }
 static View x,n,q,z,a,b,o,tmp,ff,up,logits,history[64],state[64],keys[64],values[64];
 static void init(const char *dir,const char *quant,int cap){
@@ -72,7 +75,7 @@ static void init(const char *dir,const char *quant,int cap){
 #define W(s) tensor(l,s)
 static unsigned visionBase,visionGrid;
 static double step(int token,int pos,int output){@autoreleasepool {
-    id<MTLCommandBuffer> cb=[queue commandBuffer];enc=[cb computeCommandEncoder];
+    id<MTLCommandBuffer> cb=[queue commandBuffer];enc=begin(cb);
     View ew=tensor(-1,"token_embd.weight");uint32_t type[]={ew.t->type,0,0,0};
     RUN(embed,5120,type,at(ew,token*(ew.t->bytes/248320)),x);
     unsigned rows=draft>=0?2:1;
@@ -103,7 +106,7 @@ static double step(int token,int pos,int output){@autoreleasepool {
         mv(W("ffn_down.weight"),ff,tmp);RUN(add38,rows*5120,NULL,x,tmp);
     }
     if(output){RUN(rms,rows*32,NULL,x,tensor(-1,"output_norm.weight"),n);mv(tensor(-1,"output.weight"),n,logits);}
-    [enc endEncoding];enc=nil;[cb commit];[cb waitUntilCompleted];if(cb.error){NSLog(@"%@",cb.error);exit(1);}return cb.GPUEndTime-cb.GPUStartTime;
+    finish(cb);return cb.GPUEndTime-cb.GPUStartTime;
 }}
 #include "vision.inc"
 #include "prompt.inc"
@@ -111,6 +114,7 @@ static double step(int token,int pos,int output){@autoreleasepool {
 #include "checks.inc"
 int main(int argc,char **argv){@autoreleasepool {
     if(argc==2 && !strcmp(argv[1],"tiny"))return tiny();
+    if(argc==4 && !strcmp(argv[3],"mmtest"))return mmtest(argv[1],argv[2]);
     if(argc==4 && !strcmp(argv[3],"rollback"))return rollback(argv[1],argv[2]);
     if(argc==11 && !strcmp(argv[3],"chat"))return chat(argv);
     if(argc==6 && !strcmp(argv[3],"vision")){

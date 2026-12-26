@@ -59,3 +59,53 @@ kernel void convscan38(device float *x,device float *history,device const float4
     }
     history[i]=h.x;history[i+10240]=h.y;history[i+20480]=h.z;
 }
+// Causal flash attention for a prompt block. A threadgroup owns 8 query tokens of
+// one KV head; each of its 6 SIMD groups is one query head (8 rows x 256 dims).
+kernel void flash38(device const float *q,device const float *k,device const float *v,device float *y,constant uint4 &cfg,uint2 tg [[threadgroup_position_in_grid]],uint sg [[simdgroup_index_in_threadgroup]],uint lane [[thread_index_in_simdgroup]]){
+    threadgroup float Sall[6*256],Dall[6*64],Mall[6*8],Lall[6*8];
+    threadgroup float *S=Sall+sg*256,*D=Dall+sg*64,*Mr=Mall+sg*8,*Lr=Lall+sg*8;
+    uint t0=tg.x*8,g=tg.y,h=g*6+sg;
+    device const float *Q=q+t0*12288+h*512;
+    uint nkeys=cfg.x+min(t0+8,cfg.y);
+    simdgroup_float8x8 O[32];
+    for(uint j=0;j<32;j++)O[j]=make_filled_simdgroup_matrix<float,8,8>(0.0f);
+    if(lane<8){Mr[lane]=-INFINITY;Lr[lane]=0;}
+    for(uint i=lane;i<64;i+=32)D[i]=0;
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    for(uint kb=0;kb<nkeys;kb+=32){
+        for(uint c=0;c<4;c++){
+            simdgroup_float8x8 acc=make_filled_simdgroup_matrix<float,8,8>(0.0f),qa,kt;
+            device const float *K=k+(kb+8*c)*1024+g*256;
+            for(uint d=0;d<32;d++){
+                simdgroup_load(qa,Q+8*d,12288);
+                simdgroup_load(kt,K+8*d,1024,ulong2(0),true);
+                simdgroup_multiply_accumulate(acc,qa,kt,acc);
+            }
+            simdgroup_store(acc,S+8*c,32);
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        if(lane<8){
+            uint r=lane,pos=cfg.x+t0+r;float old=Mr[r],mx=old;
+            for(uint j=0;j<32;j++){float s=kb+j<=pos?S[r*32+j]/16:-INFINITY;S[r*32+j]=s;mx=max(mx,s);}
+            float a=exp(old-mx),sum=0;
+            for(uint j=0;j<32;j++){float p=exp(S[r*32+j]-mx);S[r*32+j]=p;sum+=p;}
+            Lr[r]=Lr[r]*a+sum;Mr[r]=mx;D[r*9]=a;
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        simdgroup_float8x8 dg,p,vv;simdgroup_load(dg,D,8);
+        for(uint j=0;j<32;j++)simdgroup_multiply(O[j],dg,O[j]);
+        for(uint kk=0;kk<4;kk++){
+            simdgroup_load(p,S+8*kk,32);
+            device const float *V=v+(kb+8*kk)*1024+g*256;
+            for(uint j=0;j<32;j++){simdgroup_load(vv,V+8*j,1024);simdgroup_multiply_accumulate(O[j],p,vv,O[j]);}
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if(lane<8)D[lane*9]=1/Lr[lane];
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    simdgroup_float8x8 dg;simdgroup_load(dg,D,8);
+    device float *Y=y+t0*6144+h*256;
+    for(uint j=0;j<32;j++){simdgroup_multiply(O[j],dg,O[j]);simdgroup_store(O[j],Y+8*j,6144);}
+    simdgroup_barrier(mem_flags::mem_device);
+    for(uint i=lane;i<2048;i+=32){uint r=i/256,d=i%256;if(t0+r<cfg.y)Y[r*6144+d]*=sigmoid38(Q[r*12288+256+d]);}
+}

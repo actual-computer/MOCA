@@ -27,7 +27,7 @@ static int best(int row){
 #define H38(name) headWeight(name)
 static int propose(int token,int pos,int row){@autoreleasepool {
     draft=-1;
-    id<MTLCommandBuffer> cb=[queue commandBuffer];enc=[cb computeCommandEncoder];
+    id<MTLCommandBuffer> cb=[queue commandBuffer];enc=begin(cb);
     View ew=tensor(-1,"token_embd.weight");uint32_t type[]={ew.t->type,0,0,0};
     RUN(embed,5120,type,at(ew,token*(ew.t->bytes/248320)),tmp);
     RUN(rms,32,NULL,tmp,H38("nextn.enorm.weight"),concat);
@@ -45,7 +45,7 @@ static int propose(int token,int pos,int row){@autoreleasepool {
     mv(H38("ffn_down.weight"),ff,tmp);RUN(add38,5120,NULL,x,tmp);
     RUN(rms,32,NULL,x,H38("nextn.shared_head_norm.weight"),n);
     mv((View){headMap,q_find(&head,"output.weight")->offset,q_find(&head,"output.weight")},n,logits);
-    [enc endEncoding];enc=nil;[cb commit];[cb waitUntilCompleted];if(cb.error){NSLog(@"%@",cb.error);exit(1);}
+    finish(cb);
     return best(0);
 }}
 static void acceptBank(void){
