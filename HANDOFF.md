@@ -14,6 +14,10 @@ Supply `qwen3.8-27b-Q4_K_M-00001-of-00002.gguf` and its second shard, `mmproj-qw
 
 The host maps GGUF read-only and compiles adjacent Metal sources at runtime. Every fourth block uses gated grouped-query attention; the others scan DeltaNet state. Batched projections use MPP, with `Q38_SIMD=1` for comparison. The vision encoder merges 2x2 patches. The draft head uses generated history only. Verification computes a second row, publishing alternate convolution and recurrent buffers only on acceptance. It does not guarantee a speedup.
 
+## UI evaluation
+
+With the local server above, the external `ground_srv.py --model-key qwen1000 --set v2 --max-new 128 --url http://127.0.0.1:19838 --out v2.jsonl` scored 196/204 (96.1%). This was a resumed run: the first 152 samples preceded the patch rounding and GELU changes. Switching to `--set pro --out pro.jsonl` scored 60/96 (62.5%), below the supplied 65.6% reference. The external `miniwob_run.py --url http://127.0.0.1:19838 --model qwen3.8-27b --out mw.jsonl` scored 96/100 across 20 tasks and five seeds, mean 7.15 s/step over 198 steps. These harnesses and their datasets are not bundled.
+
 ## Reproduction
 
 Run `make test` and `make test-qwen` (reference build in `~/Repos/actual-cpp-bench`). From `engine/q38`:
