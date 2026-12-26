@@ -1,14 +1,14 @@
 // Qwen visual positions are enumerated in 2x2 merge order.
 inline uint2 grid38(uint t,uint width){return uint2((t/4)%(width/2)*2+t%2,(t/4)/(width/2)*2+(t/2)%2);}
-kernel void patch38(device const uchar *rgb,device const float *w0,device const float *w1,device const float *bias,device const float *pe,device float *out,constant uint2 &grid,uint i [[thread_position_in_grid]]){
+kernel void patch38(device const uchar *rgb,device const float *w0,device const float *w1,device const float *bias,device const float *pe,device float *out,constant uint4 &grid,uint i [[thread_position_in_grid]]){
     uint t=i/1152,c=i%1152;uint2 p=grid38(t,grid.x);
-    float2 uv=float2(p)*47.0f/float2(grid-1);uint2 lo=uint2(uv),hi=min(lo+1,47u);float2 d=uv-float2(lo);
+    float2 uv=float2(p)*47.0f/float2(grid.xy-1);uint2 lo=uint2(uv),hi=min(lo+1,47u);float2 d=uv-float2(lo);
     float a=mix(pe[(lo.y*48+lo.x)*1152+c],pe[(lo.y*48+hi.x)*1152+c],d.x);
     float b=mix(pe[(hi.y*48+lo.x)*1152+c],pe[(hi.y*48+hi.x)*1152+c],d.x);
     float y=bias[c]+mix(a,b,d.y);
     for(uint j=0;j<768;j++){
         uint k=((p.y*16+j%256/16)*grid.x*16+p.x*16+j%16)*3+j/256;
-        y+=(w0[c*768+j]+w1[c*768+j])*float(half(float(rgb[k])/127.5f-1));
+        float px=float(rgb[k])/127.5f-1;y+=(w0[c*768+j]+w1[c*768+j])*(grid.z?float(half(px)):px);
     }
     out[i]=y;
 }
@@ -42,3 +42,12 @@ kernel void gelu38(device float *x,device const float *b,constant uint &width,ui
     x[i]=0.5f*v*(1+tanh(clamp(0.7978845608f*(v+0.044715f*v*v*v),-10.0f,10.0f)));
 }
 kernel void vbias38(device float *x,device const float *b,uint i [[thread_position_in_grid]]){x[i]+=b[i%5120];}
+// Exact GELU for the merger (HF nn.GELU()). erf by Abramowitz-Stegun 7.1.26, |error| < 1.5e-7.
+inline float erf38(float x){
+    float t=1/(1+0.3275911f*fabs(x));
+    float y=1-(((((1.061405429f*t-1.453152027f)*t)+1.421413741f)*t-0.284496736f)*t+0.254829592f)*t*exp(-x*x);
+    return copysign(y,x);
+}
+kernel void gelue38(device float *x,device const float *b,constant uint &width,uint i [[thread_position_in_grid]]){
+    float v=x[i]+b[i%width];x[i]=0.5f*v*(1+erf38(v*0.70710678f));
+}

@@ -19,6 +19,7 @@ int main(int argc,char **argv){
         if(mtmd_input_chunk_get_type(item)!=MTMD_INPUT_CHUNK_TYPE_IMAGE)continue;
         if(mtmd_encode_chunk(ctx,item))return 8;
         auto ref=mtmd_get_output_embd(ctx);size_t n=mtmd_input_chunk_get_n_tokens(item)*5120;
+        if(getenv("Q38_REF_DUMP")){auto d=fopen(getenv("Q38_REF_DUMP"),"wb");if(!d||fwrite(ref,4,n,d)!=n)return 13;fclose(d);}
         auto f=fopen(argv[4],"rb");if(!f)return 9;
         double err=0,norm=0;
         for(size_t j=0;j<n;j++){

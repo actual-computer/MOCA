@@ -14,6 +14,15 @@ static void matrix(View w,View input,View result,unsigned rows){
         return;
     }
     uint32_t shape[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],t->type};
+    if(!getenv("Q38_SIMD") && !getenv("Q38_OLDVIS")){
+        uint32_t shape[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],t->type};
+        profTag=t->name;profMark(@"gemmf38");profTag=NULL;
+        [enc setComputePipelineState:pipes[@"gemmf38"]];
+        [enc setBuffer:w.b offset:w.off atIndex:0];[enc setBuffer:input.b offset:input.off atIndex:1];
+        [enc setBuffer:result.b offset:result.off atIndex:2];[enc setBytes:shape length:16 atIndex:3];[enc setBytes:&rows length:4 atIndex:4];
+        [enc dispatchThreadgroups:MTLSizeMake((shape[1]+63)/64,(rows+127)/128,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
+        return;
+    }
     BOOL mpp=!getenv("Q38_SIMD");
     profTag=t->name;profMark(mpp?@"mpp38":@"mm38");profTag=NULL;
     [enc setComputePipelineState:pipes[mpp?@"mpp38":@"mm38"]];

@@ -115,3 +115,68 @@ kernel void flashmpp38(device float *q,device float *k,device float *v,device fl
         if(t<m){float gate=q[t*12288+h*512+256+d];y[t*6144+h*256+d]=ot[i]/rowSum[r]/(1+exp(-gate));}
     }
 }
+// Float-activation variant for the vision tower (parity): same tiling as gemm38.
+kernel void gemmf38(device const uchar *w,device float *input,device float *out,constant uint4 &cfg,constant uint &rows,uint2 tile [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]]){
+    threadgroup half bt[4096];
+    int r=tile.y*128,c=tile.x*64,K=cfg.x,N=cfg.y;
+    tensor<device float,dextents<int32_t,2>,tensor_inline> x(input,dextents<int32_t,2>(K,rows));
+    tensor<threadgroup half,dextents<int32_t,2>,tensor_inline> b(bt,dextents<int32_t,2>(64,64));
+    constexpr auto spec=matmul2d_descriptor(128,64,64,false,true,false,matmul2d_descriptor::mode::multiply_accumulate);
+    matmul2d<spec,execution_simdgroups<8>> op;
+    auto first=x.slice(0,r);
+    auto acc=op.get_destination_cooperative_tensor<decltype(first),decltype(b),float>();
+    for(ushort i=0;i<acc.get_capacity();i++)if(acc.is_valid_element(i))acc[i]=0;
+    uint n=tid/4,part=tid%4;device const uchar *row=w+size_t(c+n)*cfg.z;
+    for(int k=0;k<K;k+=64){
+        uint k0=k+16*part;threadgroup half *dst=bt+n*64+16*part;
+        if(c+int(n)<N && int(k0)<K)deq16(row,cfg.w,k0,dst);else for(uint e=0;e<16;e++)dst[e]=0;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto a=x.slice(k,r);op.run(a,b,acc);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for(ushort i=0;i<acc.get_capacity();i++)if(acc.is_valid_element(i)){
+        auto ij=acc.get_multidimensional_index(i);
+        int row2=r+ij[1],col=c+ij[0];if(row2<int(rows) && col<N)out[row2*N+col]=acc[i];
+    }
+}
+// Vision attention (bidirectional, head_dim 72) on the matrix units, fp32 operands.
+#define VK 128
+kernel void vflash38(device float *qkv,device float *out,constant uint &len,uint2 tg [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]]){
+    threadgroup float S[32*VK],alpha[32],rowMax[32],rowSum[32];
+    int r0=tg.x*32,h=tg.y,n=len;
+    tensor<device float,dextents<int32_t,2>,tensor_inline> Q(qkv+h*72,dextents<int32_t,2>(72,n),array<int32_t,2>({1,3456}));
+    tensor<device float,dextents<int32_t,2>,tensor_inline> K(qkv+1152+h*72,dextents<int32_t,2>(72,n),array<int32_t,2>({1,3456}));
+    tensor<device float,dextents<int32_t,2>,tensor_inline> V(qkv+2304+h*72,dextents<int32_t,2>(72,n),array<int32_t,2>({1,3456}));
+    tensor<threadgroup float,dextents<int32_t,2>,tensor_inline> P(S,dextents<int32_t,2>(VK,32));
+    constexpr auto sd=matmul2d_descriptor(32,VK,dynamic_length_v<int>,false,true,false,matmul2d_descriptor::mode::multiply);
+    constexpr auto od=matmul2d_descriptor(32,72,VK,false,false,false,matmul2d_descriptor::mode::multiply_accumulate);
+    matmul2d<sd,execution_simdgroups<4>> sop;matmul2d<od,execution_simdgroups<4>> oop;
+    auto qs=Q.slice(0,r0);auto k0=K.slice(0,0);auto v0=V.slice(0,0);
+    auto st=sop.get_destination_cooperative_tensor<decltype(qs),decltype(k0),float>();
+    auto ot=oop.get_destination_cooperative_tensor<decltype(P),decltype(v0),float>();
+    for(ushort i=0;i<ot.get_capacity();i++)if(ot.is_valid_element(i))ot[i]=0;
+    if(tid<32){rowMax[tid]=-INFINITY;rowSum[tid]=0;}
+    uint row=tid/4,part=tid%4;const float scale=rsqrt(72.0f);
+    for(int kb=0;kb<n;kb+=VK){
+        auto ks=K.slice(0,kb);sop.run(qs,ks,st);
+        for(ushort i=0;i<st.get_capacity();i++)if(st.is_valid_element(i)){auto ij=st.get_multidimensional_index(i);S[ij[1]*VK+ij[0]]=st[i];}
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        {
+            uint r=row;float mx=-INFINITY;
+            for(uint j=part*(VK/4);j<(part+1)*(VK/4);j++){float s=kb+int(j)<n?S[r*VK+j]*scale:-INFINITY;S[r*VK+j]=s;mx=max(mx,s);}
+            mx=max(mx,simd_shuffle_xor(mx,1));mx=max(mx,simd_shuffle_xor(mx,2));
+            float old=rowMax[r],nm=max(old,mx),sum=0;
+            for(uint j=part*(VK/4);j<(part+1)*(VK/4);j++){float p=exp(S[r*VK+j]-nm);S[r*VK+j]=p;sum+=p;}
+            sum+=simd_shuffle_xor(sum,1);sum+=simd_shuffle_xor(sum,2);
+            if(!part){float a=exp(old-nm);alpha[r]=a;rowSum[r]=rowSum[r]*a+sum;rowMax[r]=nm;}
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(ushort i=0;i<ot.get_capacity();i++)if(ot.is_valid_element(i)){auto ij=ot.get_multidimensional_index(i);ot[i]*=alpha[ij[1]];}
+        auto vs=V.slice(0,kb);oop.run(P,vs,ot);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for(ushort i=0;i<ot.get_capacity();i++)if(ot.is_valid_element(i)){
+        auto ij=ot.get_multidimensional_index(i);int r=ij[1],d=ij[0],t=r0+r;
+        if(t<n)out[t*1152+h*72+d]=ot[i]/rowSum[r];
+    }
+}
