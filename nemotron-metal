@@ -20,6 +20,29 @@ HF_DIR = os.path.join(MODELS, "nemotron-nvfp4")
 PACKED = os.path.join(MODELS, "packed")
 MODEL_ID = "nemotron-3.5-super-vl-nvfp4"
 MIN_MEM = 128 * 2**30
+QWEN = False
+QDIR = os.path.expanduser(os.environ.get("MOCA_QWEN_DIR", "~/Library/Application Support/actual/models"))
+QTOK = os.environ.get("MOCA_QWEN_TOKENIZER", os.path.join(MODELS, "qwen3.8-27b", "tokenizer.json"))
+QUANT = os.environ.get("MOCA_QWEN_QUANT", "Q4_K_M")
+
+
+def qwen_files():
+    if QUANT not in ("Q4_K_M", "Q8_0"): die("MOCA_QWEN_QUANT must be Q4_K_M or Q8_0")
+    return [os.path.join(QDIR, f"qwen3.8-27b-{QUANT}-{i:05d}-of-00002.gguf") for i in (1, 2)]
+
+
+def prepare_qwen():
+    import hashlib, urllib.request
+    for name in qwen_files():
+        if not os.path.isfile(name): die(f"Install the split Actual GGUFs in {QDIR}; missing {name}")
+    if not os.path.exists(QTOK):
+        os.makedirs(os.path.dirname(os.path.abspath(QTOK)), exist_ok=True)
+        url = "https://huggingface.co/mlx-community/Qwen3.8-27B-4bit/resolve/main/tokenizer.json"
+        with urllib.request.urlopen(url, timeout=60) as response: data = response.read(32000000)
+        if hashlib.sha256(data).hexdigest() != "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3":
+            die("Unexpected Qwen tokenizer checksum; set MOCA_QWEN_TOKENIZER to a verified tokenizer.json")
+        with open(QTOK, "xb") as f: f.write(data)
+    print("Qwen text files ready:", QDIR)
 
 
 def die(msg, code=1):
@@ -39,7 +62,7 @@ def hw_check(quiet=False):
     problems = []
     if sys.platform != "darwin" or not m: problems.append(f"needs an Apple silicon Mac (found: {brand or sys.platform})")
     elif int(m.group(1)) < 5: problems.append(f"needs an M5-class chip or newer (found: {brand}); kernels use M5 GPU features")
-    if mem < MIN_MEM: problems.append(f"needs >= 128 GB unified memory (found: {mem / 2**30:.0f} GB); the model alone is ~75 GB")
+    if mem < MIN_MEM: problems.append(f"needs >= {MIN_MEM // 2**30} GB unified memory (found: {mem / 2**30:.0f} GB)")
     if problems:
         die("unsupported hardware: " + "; ".join(problems) + ". Set NEMOTRON_METAL_SKIP_HWCHECK=1 to try anyway.", 3)
     if not quiet: print(f"hardware ok: {brand}, {mem / 2**30:.0f} GB")
@@ -51,6 +74,10 @@ def need_engine():
 
 
 def need_model():
+    if QWEN:
+        for path in qwen_files() + [QTOK]:
+            if not os.path.isfile(path): die(f"missing {path}; run moca pull --model qwen3.8-27b")
+        return
     if not os.path.exists(os.path.join(PACKED, "model.bin")) or not os.path.exists(os.path.join(PACKED, "model.bin.manifest.json")):
         die(f"no packed model in {PACKED}; run `nemotron-metal pull`")
     if not os.path.exists(os.path.join(HF_DIR, "tokenizer.json")):
@@ -62,6 +89,8 @@ def engine_env():
 
 
 def engine_args(prompt, system=None, image=None, n=1024, temp=0.0, top_p=1.0, think=False, spec=True, bench=False):
+    if QWEN:
+        return [ENGINE, QDIR, QUANT, "chat", QTOK, str(n), system or "", image or "", prompt, str(int(think)), str(int(spec and os.environ.get("MOCA_QWEN_SPEC", "1") != "0"))]
     a = [ENGINE, "--model", PACKED, "--hf-dir", HF_DIR, "--prompt", prompt, "--n", str(int(n))]
     if system: a += ["--system", system]
     if image: a += ["--image", image]
@@ -75,6 +104,8 @@ def engine_args(prompt, system=None, image=None, n=1024, temp=0.0, top_p=1.0, th
 # ---------------------------------------------------------------- check / pull
 def cmd_check(_):
     hw_check()
+    if QWEN:
+        need_engine(); need_model(); print("Qwen text engine ready"); return
     print("engine:", "ok" if os.access(ENGINE, os.X_OK) else "missing (run make)")
     for p in [os.path.join(HF_DIR, "tokenizer.json"), os.path.join(PACKED, "model.bin")]:
         print(f"{p}: {'ok' if os.path.exists(p) else 'missing (run nemotron-metal pull)'}")
@@ -82,6 +113,7 @@ def cmd_check(_):
 
 def cmd_pull(argv):
     hw_check(quiet=True)
+    if QWEN: return prepare_qwen()
     uv = shutil.which("uv") or die("`uv` not found: install it (https://docs.astral.sh/uv/) and retry")
     free = shutil.disk_usage(os.path.dirname(MODELS) if not os.path.exists(MODELS) else MODELS).free
     have_hf = os.path.exists(os.path.join(HF_DIR, "model.safetensors.index.json"))
@@ -260,7 +292,16 @@ def cmd_serve(argv):
 
 
 def main():
+    global MODEL_ID, ENGINE, QWEN, MIN_MEM
     argv = sys.argv[1:]
+    if argv and argv[0] in ("check", "run", "pull", "serve") and "--model" in argv:
+        i = argv.index("--model")
+        if argv[i+1:i+2] != ["qwen3.8-27b"]: die("expected --model qwen3.8-27b", 2)
+        del argv[i:i+2]
+        QWEN = True
+        MODEL_ID = "qwen3.8-27b"
+        ENGINE = os.path.join(ROOT, "engine", "q38", "qrun")
+        MIN_MEM = (32 if QUANT == "Q4_K_M" else 48) * 2**30
     if not argv or argv[0] in ("-h", "--help", "help"): print(__doc__.strip()); return
     if argv[0].startswith("--"):   # engine passthrough (`m5 --model ...`)
         need_engine(); os.execv(ENGINE, [ENGINE] + argv)
