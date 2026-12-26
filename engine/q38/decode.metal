@@ -18,12 +18,12 @@ kernel void rms(device const float4 *x,device const float4 *w,device float4 *y,u
 }
 kernel void add38(device float *x,device const float *y,uint i [[thread_position_in_grid]]){x[i]+=y[i];}
 kernel void swiglu(device float *x,device const float *y,uint i [[thread_position_in_grid]]){x[i]*=sigmoid38(x[i])*y[i];}
-kernel void conv38(device float *x,device float *history,device const float4 *w,uint i [[thread_position_in_grid]]) {
+kernel void conv38(device float *x,device float *history,device const float4 *w,device float *nextH,uint i [[thread_position_in_grid]]) {
     float4 v=float4(history[i],history[10240+i],history[20480+i],x[i]);
-    history[i]=v.y;history[10240+i]=v.z;history[20480+i]=v.w;
+    nextH[i]=v.y;nextH[10240+i]=v.z;nextH[20480+i]=v.w;
     float a=dot(v,w[i]);x[i]=a*sigmoid38(a);
 }
-kernel void delta38(device const float4 *x,device const float *a,device const float *b,device const float *bias,device const float *neg,device float4 *state,device float *y,uint i [[thread_position_in_grid]]) {
+kernel void delta38(device const float4 *x,device const float *a,device const float *b,device const float *bias,device const float *neg,device float4 *state,device float *y,device float4 *nextS,uint i [[thread_position_in_grid]]) {
     uint col=i/32,h=col/128,l=i%32;
     float4 q=x[(h%16)*32+l],k=x[512+(h%16)*32+l];
     q*=rsqrt(max(simd_sum(dot(q,q)),1e-12f)/1.0f)*rsqrt(128.0f);
@@ -31,7 +31,7 @@ kernel void delta38(device const float4 *x,device const float *a,device const fl
     float u=a[h]+bias[h];
     float4 v=state[i]*exp(neg[h]*(max(u,0.0f)+log(1+exp(-abs(u)))));
     float update=sigmoid38(b[h])*(x[1024+col/4][col%4]-simd_sum(dot(v,k)));
-    v+=update*k;state[i]=v;
+    v+=update*k;nextS[i]=v;
     float o=simd_sum(dot(v,q));if(!l)y[col]=o;
 }
 kernel void gate38(device float4 *x,device const float4 *w,device const float4 *z,uint i [[thread_position_in_grid]]) {

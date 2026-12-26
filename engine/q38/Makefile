@@ -5,7 +5,7 @@ CFLAGS = -O3 -Wall -Wextra -fobjc-arc
 LDLIBS = -framework Foundation -framework Metal
 LOCK = bash ../../bench/gpulock.sh
 .PHONY: gate bench
-qrun: run.m gguf.c gguf.h prompt.inc chat.inc vision.inc vision.metal mpp.metal quant.metal decode.metal prefill.metal
+qrun: run.m gguf.c gguf.h prompt.inc mtp.inc chat.inc vision.inc vision.metal mpp.metal quant.metal decode.metal prefill.metal
 	clang $(CFLAGS) run.m gguf.c -I../../third_party/toks/include ../../third_party/toks/build/macos-arm64/libtoks_img.a ../../third_party/toks/build/macos-arm64/libtoks.a $(LDLIBS) -o $@
 qref: reference.cpp
 	clang++ -std=c++17 -I$(REFERENCE)/include -I$(REFERENCE)/ggml/include $< -L$(REFERENCE)/build/bin -Wl,-rpath,$(REFERENCE)/build/bin -lllama -lggml -o $@

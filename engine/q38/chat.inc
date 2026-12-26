@@ -1,4 +1,5 @@
 #include <toks.h>
+#include "mtp.inc"
 static int chat(char **args){
     int limit=atoi(args[5]);if(limit<1||limit>32768)return 2;
     toks_ctx *ctx=NULL;if(toks_load(&ctx,args[4],NULL)<0){fprintf(stderr,"failed to load Qwen tokenizer\n");return 1;}
@@ -25,18 +26,30 @@ static int chat(char **args){
     if(pos+limit>32768||(*args[7]&&!imageStart)){fprintf(stderr,"invalid image or context length\n");return 2;}
     int token=ids[--pos];if(token<0)return 2;prompt(ids,pos);
     double t2=NSProcessInfo.processInfo.systemUptime;
-    int made=0;
-    for(;made<limit;made++){
-        step(token,pos++,1);float *scores=logits.b.contents;token=0;
-        for(int j=1;j<248320;j++)if(scores[j]>scores[token])token=j;
-        if(!isfinite(scores[token]))return 4;
-        if(token==248046||token==248044)break;
-        tokens[made]=token;
+    int made=0,promptCount=pos+1,accepted=0,attempts=0;
+    int spec=atoi(args[10]) && mtpInit(args[1],limit);
+    while(made<limit){
+        int verify=draft>=0;
+        step(token,pos++,1);token=best(0);
+        if(token==248046 || token==248044)break;
+        tokens[made++]=token;
+        int row=0;
+        if(verify){
+            attempts++;
+            if(token==draft && made<limit){
+                accepted++;acceptBank();pos++;row=1;token=best(1);
+                if(token==248046 || token==248044)break;
+                tokens[made++]=token;
+            }
+        }
+        if(attempts>=8 && accepted*4<attempts)spec=0;
+        draft=spec && made+1<limit?propose(token,pos,row):-1;
     }
+    if(attempts)fprintf(stderr,"mtp accepted %d/%d\n",accepted,attempts);
     size_t cap=made*512+1;uint8_t *out=malloc(cap);if(!out)return 3;
     int64_t len=toks_decode(ctx,tokens,made,0,out,cap);if(len<0)return 3;
     fwrite(out,1,len,stdout);free(out);free(tokens);toks_unload(ctx);
     double gen=NSProcessInfo.processInfo.systemUptime-t2;
-    fprintf(stderr,"{\"engine\":\"qwen3.8-27b\",\"prompt_tokens\":%d,\"completion_tokens\":%d,\"img_prep_s\":%f,\"prefill_s\":%f,\"gen_s\":%f,\"tok_s\":%f,\"e2e_s\":%f}\n",pos-made+(made==limit),made,t1-t0,t2-t1,gen,made/gen,t2-t0+gen);
+    fprintf(stderr,"{\"engine\":\"qwen3.8-27b\",\"prompt_tokens\":%d,\"completion_tokens\":%d,\"img_prep_s\":%f,\"prefill_s\":%f,\"gen_s\":%f,\"tok_s\":%f,\"e2e_s\":%f}\n",promptCount,made,t1-t0,t2-t1,gen,made/gen,t2-t0+gen);
     return 0;
 }

@@ -28,8 +28,10 @@ static void dispatch(NSString *name,unsigned threads,unsigned group,const uint32
     [enc dispatchThreads:MTLSizeMake(threads,1,1) threadsPerThreadgroup:MTLSizeMake(group,1,1)];
 }
 #define RUN(name,n,cfg,...) do{View args[]={__VA_ARGS__};dispatch(@#name,n,(n)<256?(n):256,cfg,sizeof(args)/sizeof(View),args);}while(0)
+static int draft=-1;
+static View altH[64],altS[64];
 static void mv(View w,View x,View y){
-    const QTensor *t=w.t;uint32_t cfg[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],0};
+    const QTensor *t=w.t;uint32_t cfg[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],draft>=0?2:1};
     View args[]={w,x,y};dispatch([NSString stringWithFormat:@"gemv%u",t->type],32*cfg[1],256,cfg,3,args);
 }
 static View x,n,q,z,a,b,o,tmp,ff,up,logits,history[64],state[64],keys[64],values[64];
@@ -44,7 +46,7 @@ static void init(const char *dir,const char *quant,int cap){
         QShard *s=shards+i;if(!q_open(s,path)){fprintf(stderr,"cannot load %s\n",path);exit(1);}
         size_t p=getpagesize();maps[i]=[dev newBufferWithBytesNoCopy:(void *)s->data length:(s->length+p-1)&~(p-1) options:0 deallocator:nil];if(!maps[i])exit(1);
     }
-    x=allocv(5120);n=allocv(5120);q=allocv(12288);z=allocv(6144);a=allocv(48);b=allocv(48);o=allocv(6144);tmp=allocv(5120);ff=allocv(17408);up=allocv(17408);logits=allocv(248320);
+    x=allocv(2*5120);n=allocv(2*5120);q=allocv(2*12288);z=allocv(2*6144);a=allocv(2*48);b=allocv(2*48);o=allocv(2*6144);tmp=allocv(2*5120);ff=allocv(2*17408);up=allocv(2*17408);logits=allocv(2*248320);
     for(int l=0;l<64;l++)if(l%4==3){keys[l]=allocv(cap*1024);values[l]=allocv(cap*1024);}else{history[l]=allocv(30720);state[l]=allocv(6144*128);}
 }
 #define W(s) tensor(l,s)
@@ -53,35 +55,41 @@ static double step(int token,int pos,int output){@autoreleasepool {
     id<MTLCommandBuffer> cb=[queue commandBuffer];enc=[cb computeCommandEncoder];
     View ew=tensor(-1,"token_embd.weight");uint32_t type[]={ew.t->type,0,0,0};
     RUN(embed,5120,type,at(ew,token*(ew.t->bytes/248320)),x);
+    unsigned rows=draft>=0?2:1;
+    if(rows==2)RUN(embed,5120,type,at(ew,draft*(ew.t->bytes/248320)),at(x,20480));
     for(int l=0;l<64;l++){
-        RUN(rms,32,NULL,x,W("attn_norm.weight"),n);
+        RUN(rms,rows*32,NULL,x,W("attn_norm.weight"),n);
         if(l%4==3){
             View k=at(keys[l],pos*4096),v=at(values[l],pos*4096);
             mv(W("attn_q.weight"),n,q);mv(W("attn_k.weight"),n,k);mv(W("attn_v.weight"),n,v);
-            uint32_t cfg[]={512,pos,visionBase,visionGrid};RUN(rope38,768,cfg,q,W("attn_q_norm.weight"));
-            cfg[0]=256;RUN(rope38,128,cfg,k,W("attn_k_norm.weight"));
-            cfg[0]=pos+1;RUN(att38,768,cfg,q,keys[l],values[l],o);
+            uint32_t cfg[]={512,pos,visionBase,visionGrid};RUN(rope38,rows*768,cfg,q,W("attn_q_norm.weight"));
+            cfg[0]=256;RUN(rope38,rows*128,cfg,k,W("attn_k_norm.weight"));
+            cfg[0]=pos+1;RUN(att38,rows*768,cfg,q,keys[l],values[l],o);
             mv(W("attn_output.weight"),o,tmp);
         }else{
             mv(W("attn_qkv.weight"),n,q);mv(W("attn_gate.weight"),n,z);
             mv(W("ssm_alpha.weight"),n,a);mv(W("ssm_beta.weight"),n,b);
-            RUN(conv38,10240,NULL,q,history[l],W("ssm_conv1d.weight"));
-            RUN(delta38,196608,NULL,q,a,b,W("ssm_dt.bias"),W("ssm_a"),state[l],o);
-            RUN(gate38,1536,NULL,o,W("ssm_norm.weight"),z);
+            RUN(conv38,10240,NULL,q,history[l],W("ssm_conv1d.weight"),history[l]);
+            RUN(delta38,196608,NULL,q,a,b,W("ssm_dt.bias"),W("ssm_a"),state[l],o,state[l]);
+            if(rows==2){
+                RUN(conv38,10240,NULL,at(q,40960),history[l],W("ssm_conv1d.weight"),altH[l]);
+                RUN(delta38,196608,NULL,at(q,40960),at(a,192),at(b,192),W("ssm_dt.bias"),W("ssm_a"),state[l],at(o,24576),altS[l]);
+            }
+            RUN(gate38,rows*1536,NULL,o,W("ssm_norm.weight"),z);
             mv(W("ssm_out.weight"),o,tmp);
         }
-        RUN(add38,5120,NULL,x,tmp);RUN(rms,32,NULL,x,W("post_attention_norm.weight"),n);
-        mv(W("ffn_gate.weight"),n,ff);mv(W("ffn_up.weight"),n,up);RUN(swiglu,17408,NULL,ff,up);
-        mv(W("ffn_down.weight"),ff,tmp);RUN(add38,5120,NULL,x,tmp);
+        RUN(add38,rows*5120,NULL,x,tmp);RUN(rms,rows*32,NULL,x,W("post_attention_norm.weight"),n);
+        mv(W("ffn_gate.weight"),n,ff);mv(W("ffn_up.weight"),n,up);RUN(swiglu,rows*17408,NULL,ff,up);
+        mv(W("ffn_down.weight"),ff,tmp);RUN(add38,rows*5120,NULL,x,tmp);
     }
-    if(output){RUN(rms,32,NULL,x,tensor(-1,"output_norm.weight"),n);mv(tensor(-1,"output.weight"),n,logits);}
+    if(output){RUN(rms,rows*32,NULL,x,tensor(-1,"output_norm.weight"),n);mv(tensor(-1,"output.weight"),n,logits);}
     [enc endEncoding];enc=nil;[cb commit];[cb waitUntilCompleted];if(cb.error){NSLog(@"%@",cb.error);exit(1);}return cb.GPUEndTime-cb.GPUStartTime;
 }}
 #include "vision.inc"
 #include "prompt.inc"
 #include "chat.inc"
 int main(int argc,char **argv){@autoreleasepool {
-    if(argc==10 && !strcmp(argv[3],"chat"))return chat(argv);
+    if(argc==11 && !strcmp(argv[3],"chat"))return chat(argv);
     if(argc==6 && !strcmp(argv[3],"vision")){
         init(argv[1],argv[2],1);vision(argv[1],argv[5]);
         size_t size=(size_t)imageWidth*imageHeight*5120;
