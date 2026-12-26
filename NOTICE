@@ -18,3 +18,5 @@ MIT); no actual-cpp or llama.cpp code is included.
 
 MOCA (Metal Open Computer Agent) is named after and based on NVIDIA's NOCA (NVIDIA Open Computer Agent),
 https://github.com/NVIDIA/NOCA, Apache License 2.0. No NOCA source code is included in this repository.
+
+Optional Qwen3.8-27B model: Qwen Team, Apache License 2.0. Weights and tokenizer are not included. actual-cpp is used only for comparisons.

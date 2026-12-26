@@ -8,7 +8,7 @@ kernel void patch38(device const uchar *rgb,device const float *w0,device const 
     float y=bias[c]+mix(a,b,d.y);
     for(uint j=0;j<768;j++){
         uint k=((p.y*16+j%256/16)*grid.x*16+p.x*16+j%16)*3+j/256;
-        y+=(w0[c*768+j]+w1[c*768+j])*(float(rgb[k])/127.5f-1);
+        y+=(w0[c*768+j]+w1[c*768+j])*float(half(float(rgb[k])/127.5f-1));
     }
     out[i]=y;
 }
@@ -39,11 +39,6 @@ kernel void visionatt38(device const float *qkv,device float *out,constant uint 
 kernel void residual38(device float *x,device const float *y,device const float *b,uint i [[thread_position_in_grid]]){x[i]+=y[i]+b[i%1152];}
 kernel void gelu38(device float *x,device const float *b,constant uint &width,uint i [[thread_position_in_grid]]){
     float v=x[i]+b[i%width];
-    if(width==4608){
-        float z=abs(v)*0.7071067812f,r=1/(1+0.3275911f*z);
-        float e=((((1.061405429f*r-1.453152027f)*r+1.421413741f)*r-0.284496736f)*r+0.254829592f)*r*exp(-z*z);
-        x[i]=v*(v<0?0.5f*e:1-0.5f*e);return;
-    }
     x[i]=0.5f*v*(1+tanh(clamp(0.7978845608f*(v+0.044715f*v*v*v),-10.0f,10.0f)));
 }
 kernel void vbias38(device float *x,device const float *b,uint i [[thread_position_in_grid]]){x[i]+=b[i%5120];}

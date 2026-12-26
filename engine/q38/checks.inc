@@ -1,0 +1,43 @@
+// One active coordinate gives a closed-form delta update and equal attention scores.
+static int tiny(void){
+    init(NULL,NULL,0);
+    View data=allocv(10240),zero=allocv(48),s=allocv(6144*128),out=allocv(6144);
+    float *p=data.b.contents;p[0]=p[2048]=1;p[4096]=2;
+    View query=allocv(12288),k=allocv(2048),v=allocv(2048),y=allocv(6144);
+    p=v.b.contents;p[0]=2;p[1024]=6;
+    uint32_t cfg[]={2,0,0,0};
+    id<MTLCommandBuffer> cb=[queue commandBuffer];enc=[cb computeCommandEncoder];
+    RUN(delta38,196608,NULL,data,zero,zero,zero,zero,s,out,s);
+    RUN(att38,768,cfg,query,k,v,y);
+    [enc endEncoding];enc=nil;[cb commit];[cb waitUntilCompleted];
+    if(cb.error || !(fabs(((float *)out.b.contents)[0]-1/sqrt(128))<1e-6) || ((float *)y.b.contents)[0]!=2)return 1;
+    puts("DeltaNet and gated attention goldens passed");return 0;
+}
+static NSData *snapshot(int pos,int row){
+    NSMutableData *d=[NSMutableData data];
+    for(int l=0;l<64;l++){
+        if(l%4==3){
+            [d appendBytes:keys[l].b.contents length:pos*4096];
+            [d appendBytes:values[l].b.contents length:pos*4096];
+        }else{
+            [d appendBytes:history[l].b.contents length:30720*4];
+            [d appendBytes:state[l].b.contents length:6144*128*4];
+        }
+    }
+    [d appendBytes:(float *)logits.b.contents+row*248320 length:248320*4];return d;
+}
+static int rollback(const char *dir,const char *quant){
+    init(dir,quant,8);if(!mtpInit(dir,8))return 2;
+    step(9707,0,1);NSData *first=snapshot(1,0);
+    step(11,1,1);NSData *second=snapshot(2,0);
+    for(int candidate=10;candidate<=11;candidate++){
+        for(int l=0;l<64;l++)if(l%4!=3){
+            memset(history[l].b.contents,0,30720*4);memset(state[l].b.contents,0,6144*128*4);
+        }
+        draft=candidate;step(9707,0,1);
+        if(![first isEqualToData:snapshot(1,0)])return 3;
+        draft=-1;if(candidate==11)acceptBank();else step(11,1,1);
+        if(![second isEqualToData:snapshot(2,candidate==11)])return 4;
+    }
+    puts("accept and reject: exact history, state, KV and logits");return 0;
+}

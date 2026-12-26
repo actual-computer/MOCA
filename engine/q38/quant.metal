@@ -55,11 +55,14 @@ template<uint T> inline float mv(device const uchar *w,device const float *x,uin
     }
     return simd_sum(sum);
 }
-#define GEMV(NAME,T) kernel void NAME(device const uchar *w [[buffer(0)]],device const float *x [[buffer(1)]],device float *y [[buffer(2)]],constant uint4 &cfg [[buffer(3)]],uint2 tid [[thread_position_in_grid]]) { \
+#define GEMV(NAME,T,PAIR) kernel void NAME(device const uchar *w [[buffer(0)]],device const float *x [[buffer(1)]],device float *y [[buffer(2)]],constant uint4 &cfg [[buffer(3)]],uint2 tid [[thread_position_in_grid]]) { \
     uint row=tid.x/32,lane=tid.x%32; if(row>=cfg.y)return; \
     float out=mv<T>(w+size_t(row)*cfg.z,x+tid.y*cfg.x,cfg.x,lane); \
     if (!lane)y[tid.y*cfg.y+row]=out; \
-    if(cfg.w==2){float second=mv<T>(w+size_t(row)*cfg.z,x+cfg.x,cfg.x,lane);if(!lane)y[cfg.y+row]=second;} }
-GEMV(gemv8,8)
-GEMV(gemv12,12)
-GEMV(gemv14,14)
+    if(PAIR){float second=mv<T>(w+size_t(row)*cfg.z,x+cfg.x,cfg.x,lane);if(!lane)y[cfg.y+row]=second;} }
+GEMV(gemv8,8,false)
+GEMV(gemv12,12,false)
+GEMV(gemv14,14,false)
+GEMV(pair8,8,true)
+GEMV(pair12,12,true)
+GEMV(pair14,14,true)

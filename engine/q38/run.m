@@ -13,13 +13,27 @@ static QShard shards[2];
 static Buf maps[2];
 static View allocv(size_t n){Buf b=[dev newBufferWithLength:n*4 options:0];if(!b)abort();return (View){b,0,NULL};}
 static View at(View v,size_t offset){v.off+=offset;return v;}
-static View tensor(int l,const char *suffix){
+static View lookup(int l,const char *suffix){
     char name[128];if(l<0)snprintf(name,sizeof name,"%s",suffix);else snprintf(name,sizeof name,"blk.%d.%s",l,suffix);
     for(int i=0;i<2;i++){
         const QTensor *t=q_find(&shards[i],name);
         if(t)return (View){maps[i],t->offset,t};
     }
     fprintf(stderr,"missing %s\n",name);exit(2);
+}
+static unsigned groupSize=256;
+static BOOL uncached;
+static View tensor(int l,const char *suffix){
+    static View cache[65][64];static const char *names[65][64];
+    if(uncached)return lookup(l,suffix);
+    int row=l+1;
+    for(int i=0;i<64;i++){
+        if(names[row][i]==suffix)return cache[row][i];
+        if(!names[row][i]){
+            names[row][i]=suffix;cache[row][i]=lookup(l,suffix);return cache[row][i];
+        }
+    }
+    return lookup(l,suffix);
 }
 static void dispatch(NSString *name,unsigned threads,unsigned group,const uint32_t *cfg,int count,View *views){
     [enc setComputePipelineState:pipes[name]];
@@ -32,15 +46,21 @@ static int draft=-1;
 static View altH[64],altS[64];
 static void mv(View w,View x,View y){
     const QTensor *t=w.t;uint32_t cfg[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],draft>=0?2:1};
-    View args[]={w,x,y};dispatch([NSString stringWithFormat:@"gemv%u",t->type],32*cfg[1],256,cfg,3,args);
+    View args[]={w,x,y};dispatch((draft>=0?(t->type==8?@"pair8":t->type==12?@"pair12":@"pair14"):(t->type==8?@"gemv8":t->type==12?@"gemv12":@"gemv14")),32*cfg[1],groupSize,cfg,3,args);
 }
 static View x,n,q,z,a,b,o,tmp,ff,up,logits,history[64],state[64],keys[64],values[64];
 static void init(const char *dir,const char *quant,int cap){
+    uncached=getenv("Q38_UNCACHED")!=NULL;
+    if(getenv("Q38_GROUP")){
+        groupSize=atoi(getenv("Q38_GROUP"));
+        if(groupSize!=32 && groupSize!=64 && groupSize!=128 && groupSize!=256)exit(2);
+    }
     dev=MTLCreateSystemDefaultDevice();queue=[dev newCommandQueue];pipes=[NSMutableDictionary dictionary];
     NSError *err=nil;NSMutableString *src=[NSMutableString string];
     for(NSString *file in @[@"quant.metal",@"decode.metal",@"prefill.metal",@"vision.metal",@"mpp.metal"]){NSString *s=[NSString stringWithContentsOfFile:[[[NSProcessInfo.processInfo.arguments firstObject] stringByDeletingLastPathComponent] stringByAppendingPathComponent:file] encoding:NSUTF8StringEncoding error:&err];if(!s){NSLog(@"%@",err);exit(1);}[src appendString:s];}
     MTLCompileOptions *opts=[MTLCompileOptions new];opts.languageVersion=(MTLLanguageVersion)0x40000;id<MTLLibrary> lib=[dev newLibraryWithSource:src options:opts error:&err];if(!lib){NSLog(@"%@",err);exit(1);}
     for(NSString *name in lib.functionNames){id ps=[dev newComputePipelineStateWithFunction:[lib newFunctionWithName:name] error:&err];if(!ps){NSLog(@"%@",err);exit(1);}pipes[name]=ps;}
+    if(!dir)return;
     for(int i=0;i<2;i++){
         char path[4096];snprintf(path,sizeof path,"%s/qwen3.8-27b-%s-%05d-of-00002.gguf",dir,quant,i+1);
         QShard *s=shards+i;if(!q_open(s,path)){fprintf(stderr,"cannot load %s\n",path);exit(1);}
@@ -88,7 +108,10 @@ static double step(int token,int pos,int output){@autoreleasepool {
 #include "vision.inc"
 #include "prompt.inc"
 #include "chat.inc"
+#include "checks.inc"
 int main(int argc,char **argv){@autoreleasepool {
+    if(argc==2 && !strcmp(argv[1],"tiny"))return tiny();
+    if(argc==4 && !strcmp(argv[3],"rollback"))return rollback(argv[1],argv[2]);
     if(argc==11 && !strcmp(argv[3],"chat"))return chat(argv);
     if(argc==6 && !strcmp(argv[3],"vision")){
         init(argv[1],argv[2],1);vision(argv[1],argv[5]);

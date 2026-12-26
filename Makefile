@@ -9,6 +9,7 @@ qwen: toks
 	$(MAKE) -C engine/q38 qrun
 
 test-qwen: qwen
+	bash bench/gpulock.sh ./engine/q38/qrun "$(HOME)/Library/Application Support/actual/models" Q4_K_M rollback
 	$(MAKE) -C engine/q38 gate QUANT=Q4_K_M
 	$(MAKE) -C engine/q38 gate QUANT=Q8_0
 
@@ -32,6 +33,7 @@ cpu: toks   # CPU-only engine (engine/m5-cpu), no Metal
 # argument/hardware checks, license verbatim check, and the spec-rollback test once it lands (tests/rollback.sh).
 TINY ?= engine/test/tiny
 test: all test-tiny test-toks test-cli check-verbatim test-rollback
+	./engine/q38/qrun tiny
 	@echo "make test: all passed"
 
 test-tiny: engine
