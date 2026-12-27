@@ -12,6 +12,25 @@ static id<MTLComputeCommandEncoder> enc;
 static NSMutableDictionary *pipes;
 static QShard shards[2];
 static Buf maps[2];
+// mincore reports unified-memory mapping residency, not GPU-private physical usage.
+static void memoryReport(const char *phase){
+    if(!getenv("Q38_MEMORY"))return;
+    size_t page=getpagesize(),total=0,resident=0;
+    char flags[4096];
+    for(int i=0;i<2;i++){
+        size_t pages=maps[i].length/page;
+        for(size_t start=0;start<pages;start+=sizeof flags){
+            size_t n=MIN(sizeof flags,pages-start);
+            if(mincore((char *)maps[i].contents+start*page,n*page,flags)){
+                perror("Q38_MEMORY mincore");return;
+            }
+            for(size_t j=0;j<n;j++)resident+=(flags[j]&1);
+            total+=n;
+        }
+    }
+    fprintf(stderr,"memory %s metal_allocated=%zu recommended_working_set=%llu resident_pages=%zu/%zu page_bytes=%zu\n",
+            phase,(size_t)dev.currentAllocatedSize,(unsigned long long)dev.recommendedMaxWorkingSetSize,resident,total,page);
+}
 static View allocv(size_t n){Buf b=[dev newBufferWithLength:n*4 options:0];if(!b)abort();return (View){b,0,NULL};}
 static View at(View v,size_t offset){v.off+=offset;return v;}
 static View lookup(int l,const char *suffix){
@@ -258,6 +277,7 @@ int main(int argc,char **argv){@autoreleasepool {
         token=atoi(argv[i]);if(token<0 || token>=248320)return 2;
         ids[i-5]=token;
     }
+    memoryReport("initialized");
     if(pos && getenv("Q38_WARM")){
         // Touch every weight page once, then restore an empty recurrent state.
         prompt(ids,pos);
@@ -266,6 +286,7 @@ int main(int argc,char **argv){@autoreleasepool {
     double pre=NSProcessInfo.processInfo.systemUptime;gpuSeconds=0;
     if(pos)prompt(ids,pos);
     fprintf(stderr,"prefill %d %.4f s gpu %.4f s\n",pos,NSProcessInfo.processInfo.systemUptime-pre,gpuSeconds);
+    memoryReport("prefilled");
     double start=NSProcessInfo.processInfo.systemUptime;
     if(!getenv("Q38_SYNC")){
         gpu+=step(token,pos++,1);float *v=logits.b.contents;

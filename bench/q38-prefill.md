@@ -20,4 +20,34 @@ Separately, a four-row unroll of the serial DeltaNet recurrence (not a parallel 
 - `gate.py`, nine prompts each against `qref`: 100% top-1, mean KL 2.01e-4 Q4 and 2.56e-7 Q8. Q4 `long.py` matched final top-1 at 8192 and 32768 tokens, KL 2.62e-7 and 1.83e-6.
 - Q4 `rollback` matched history, state, KV and logits exactly on accept and reject. `vision-gold.sh` returned relative L2 4.27e-6 on the 1280×800 screenshot.
 - A fresh local clone built Qwen and decoded a two-token prompt. `make test` with the existing tiny fixture passed ref/NEON and CLI; assembly remained outside tolerance, tokenizer smoke skipped and the Nemotron rollback script was absent.
-- Archived UI results only: ScreenSpot-Pro text 39/48 vs icons 21/48. All 36 misses returned points and stopped normally; prioritize icon localization over truncation. ScreenSpot v2 remains a mixed-revision run. No new UI, MLX or Metal residency measurement.
+- Archived UI results only: ScreenSpot-Pro text 39/48 vs icons 21/48. All 36 misses returned points and stopped normally; prioritize icon localization over truncation. ScreenSpot v2 remains a mixed-revision run. No new full UI or MLX run.
+
+## Structural FFN experiments
+
+The down variant fused SwiGLU with the half conversion and accumulated the down projection directly into the residual. The paired variant kept that residual epilogue but computed gate and up in two cooperative accumulators per tile, writing only the activated half result. Neither changed weight unpacking. Both matched the baseline final logits byte-for-byte for 257 rows and all three 1K/8K trials.
+
+Same Q4 timing protocol above, rotating the order of the three MOCA variants each round before running the reference. **Discard for speed claims:** device utilization was 75% at lock entry and 58–66% at the final check. Best of three in tok/s:
+
+|Rows|Baseline|Down|Paired|actual-cpp|
+|---|---:|---:|---:|---:|
+|1024|626.22|548.21|481.68|407.02|
+|8192|388.84|357.64|275.75|360.64|
+
+Paired lost all three 8K comparisons; down lost two. Neither prototype shipped.
+
+## Mapping residency and Metal allocation
+
+From `engine/q38`, run `Q38_MEMORY=1 bash ../../bench/gpulock.sh ./qrun "$MOCA_QWEN_DIR" Q4_K_M 1 /dev/null 9707 11` or substitute `Q8_0`. The optional snapshots are outside the prefill and decode timers. They still perturb wall time, so leave them off for throughput tests.
+
+|Quant|Metal bytes after init|Metal bytes after one prefill row|Resident 16 KiB pages at both snapshots|
+|---|---:|---:|---:|
+|Q4_K_M|16,964,878,336|16,973,791,232|1,025,303 / 1,025,303|
+|Q8_0|29,213,409,280|29,222,322,176|1,772,894 / 1,772,894|
+
+`currentAllocatedSize` counts Metal allocations. `mincore` checks OS residency of the two mapped GGUF shards, not GPU page-table residency. Do not add the counters together. These warm-cache snapshots are neither peak usage nor minimum RAM requirements. The asynchronous touch may already have started at the first snapshot. In a separate Q8 gate run, residency rose from 1,691,128 to 1,772,894 pages after the first prefill. With reporting enabled, both nine-prompt text gates reproduced the KL and top-1 values above.
+
+## Matched ScreenSpot-Pro audit
+
+The archived MOCA and actual-cpp Qwen runs match on all 96 IDs, boxes, dimensions and coordinate conventions. On icons, both hit 21 and missed 25. Only actual-cpp hit the other two. All 21 icon items with equal prompt token counts agreed on hit/miss. Both disagreements had larger reference prompts (7,645 vs 4,114 and 5,121 vs 4,081 tokens). MOCA caps image input at 4,194,304 pixels. This suggests testing resize policy; the archives alone cannot isolate it from template or checkpoint differences. Text accounted for the remaining net one-hit gap (36 shared hits, four reference-only, three MOCA-only).
+
+Replayed both disputed icons with `llama-mtmd-cli` on the same local Q4 and BF16 projector as MOCA, greedy, 128-token limit, the Qwen 0–1000 grounding prompt and an empty thinking block. With `--image-max-tokens 4096`, actual-cpp reproduced both archived MOCA misses exactly: `[690,459]` and `[54,10]`. Changing only the cap to 16384 recovered the macOS example (`[682,459]`) but not PowerPoint (`[975,8]`). This isolates a resolution-sensitive example, not a general accuracy gain. The higher cap is a limit, not a measured token count.
