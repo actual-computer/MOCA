@@ -12,7 +12,7 @@ static int chat(char **args){
     int count=toks_encode(ctx,raw,bytes,0,tokens,32768,scratch);free(scratch);
     if(count<=0||tokens[0]!=248045){fprintf(stderr,"invalid Qwen chat prompt or tokenizer\n");return 2;}
     init(args[1],args[2],32768+32);double t0=NSProcessInfo.processInfo.systemUptime;
-    if(*args[7])vision(args[1],args[7]);
+    if(*args[7])vision(args[1],args[7],32768-limit-count+1);
     double t1=NSProcessInfo.processInfo.systemUptime;
     int ids[32768],pos=0;
     for(int i=0;i<count;i++){

@@ -11,6 +11,23 @@ bash ../../bench/gpulock.sh "$TMPDIR/qbench" "$HOME/Library/Application Support/
 ```
 Repeated layer-zero GEMVs (cache effects possible), best GPU timestamps of three after warmup. Q4 gate 32 lanes/block 449.4 GB/s -> 16 lanes/block 601.3; sampled scalar relative L2 4.89e-7. Q6 down 480.1. Initial Q8 gate/down 583.6/563.8. GPU utilization at start 8%, then 0%. Not end-to-end decode.
 
+## M5 Max recheck · December 26, 2026
+
+MOCA `bf10d41` vs actual-cpp checkout `80766f5`, same split GGUFs. Best of three per metric in the completed rerun, not a composite of different sessions. Rates in tok/s; RSS in MiB.
+
+|Engine|Greedy 128|Text MTP off / on|1K warm / first touch|8K warm / first touch|Screenshot s|Screenshot peak RSS|Suite peak RSS|
+|---|---:|---:|---:|---:|---:|---:|---:|
+|MOCA Q4_K_M|21.549|21.257 / 26.259|560 / 370|500 / 469|4.924|142.91|169.62|
+|actual-cpp Q4_K_M|22.872|—|616 / —|585 / —|6.162|34099.64|34099.64|
+|MOCA Q8_0|19.733|19.442 / 27.083|680 / 330|565 / 513|5.179|142.89|169.59|
+|actual-cpp Q8_0|14.914|—|606 / —|563 / —|7.370|45779.20|45779.20|
+
+Method: `engine/q38/timing.py` workload under `bench/gpulock.sh`, Q8 first, wrapping each native command in `/usr/bin/time -l`. RSS is the largest reported child maximum, not Metal residency, total unified memory or evidence for a RAM floor. Actual-cpp uses `llama-bench -r 3` best samples, not separate cold or MTP tests. MOCA cold means first touch in a fresh process, not a disk-cache flush. Screenshot: launch to exit, `live_engine/task03_step0.png` (1280×800), same prompt and 32-token cap, different CLIs/templates; not a click accuracy test.
+
+GPU screening: four 2-second `gpuwho.py` samples per check; required both device and summed listed clients below 10% on the last three before each trial and reference batch. A single stale first reading can explain 99 max / 9.9 mean over ten samples, not the interrupted Q8 trial’s 27.2 mean. WindowServer returned at 11–16% after the first new Q8 trial; no continuous idle guarantee. Q8 warm 8K is effectively tied with actual-cpp.
+
+**Keep draft.** Q4 warm 8K trails in both sets (previously 562.603 vs 590.745). Earlier Q4 greedy reached 33.039 (90.8% of the 36.389 roof); the completed rerun reached only 59.2%. A separate check reproduced 32.88 but ended under sustained WindowServer and VTEncoder load (~24% and ~14%); final idle check timed out, excluded. Q8 reached 92.6% of 21.302. Neither quant reached 1,000 tok/s prefill. ScreenSpot-Pro remains 60/96 (62.5% vs 65.6% target). No new UI evaluation or MLX comparison.
+
 ## Hillclimb 2 (Dec 26), engine/q38/timing.py best of three under gpulock
 
 External GPU load during these runs: WindowServer ~20% and openAndSavePanelService ~15% throughout, plus Drift.appex at times 33–66%. Measure again on an idle GPU before quoting any of this as final.

@@ -15,6 +15,14 @@ The candidate shifted and masked four packed bytes as one uint before widening, 
 
 Separately, a four-row unroll of the serial DeltaNet recurrence (not a parallel triangular solve) matched all GPU outputs and final state byte-for-byte for 1, 7, 8, 255 and 256 rows with nonzero initial state and fixed gates. Sampled scalar FP32 maximum absolute error was 1.2e-7. At 256 rows the baseline/variant took 1.06/1.60 ms then 1.11/1.03 ms. No reproducible win.
 
+## Eight-row parallel DeltaNet prototype (December 28)
+
+Benchmark only. From `engine/q38` with toks built, run `make tri && bash ../../bench/gpulock.sh ./tri`. The first dispatch builds a triangular inverse per block/head by repeated squaring. The second solves eight updates across SIMD lanes and carries state between blocks. Missing rows use unit decay and zero beta.
+
+Random nonzero state, variable gates, lengths 1/7/8/9/15/17/255/256: worst absolute differences from scann38 across all outputs/state were 1.12e-8/1.49e-7; sampled scalar FP32 (one column/head, outputs and state) 1.34e-7. Best of three GPU ms including factors at 256 rows: serial 0.5571 vs parallel 0.5136; at 9 rows 0.0780 vs 0.1117.
+
+For real prompts use `Q38_WARM=1 bash ../../bench/gpulock.sh ./tri "$MODELS" Q4_K_M 1 serial.bin $ids`, then repeat with `Q38_TRI=1` and `tri.bin`; compare with `uv run --no-project --with numpy python kl.py serial.bin tri.bin`. Use timing.py's P(n) tokens. Warm serial/parallel wall seconds: 257 rows 0.4886/0.4878, 1024 rows 1.5279/1.5438, 1.5585/1.6085, 1.6727/1.6974 (serial first); 8192 rows 16.5515/15.6856 (parallel first, serial qrun). Final top-1 matched at each length; KL 4.47e-8, 1.65e-8, 2.84e-11 respectively. Lock entry and final device samples 0%. Order and drift confound speed: no consistent win or full gate, so qrun stays serial.
+
 ## Validation of the unchanged engine
 
 - `gate.py`, nine prompts each against `qref`: 100% top-1, mean KL 2.01e-4 Q4 and 2.56e-7 Q8. Q4 `long.py` matched final top-1 at 8192 and 32768 tokens, KL 2.62e-7 and 1.83e-6.

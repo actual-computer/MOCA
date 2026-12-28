@@ -1,4 +1,4 @@
-#include <toks_img.h>
+#include "image.h"
 static QShard projector;
 static Buf projectorMap;
 static View visual;
@@ -11,20 +11,21 @@ static View vt(int layer,const char *part){
 #define V(s) vt(layer,s)
 #define P(s) vt(-1,s)
 static void matrix(View,View,View,unsigned);
-static void vision(const char *dir,const char *image){
+static void vision(const char *dir,const char *image,int available){
     char path[4096];snprintf(path,sizeof path,"%s/mmproj-qwen3.8-27b-BF16.gguf",dir);
     if(!q_open(&projector,path)){fprintf(stderr,"cannot open %s\n",path);exit(1);}
     size_t pg=getpagesize();projectorMap=[dev newBufferWithBytesNoCopy:(void *)projector.data length:(projector.length+pg-1)&~(pg-1) options:0 deallocator:nil];
-    const char config[]="{\"image_processor_type\":\"Qwen2VLImageProcessorFast\",\"patch_size\":16,\"temporal_patch_size\":2,\"merge_size\":2,\"min_pixels\":4096,\"max_pixels\":4194304,\"image_mean\":[0.5,0.5,0.5],\"image_std\":[0.5,0.5,0.5],\"resample\":3}";
-    toks_img_ctx *ctx=NULL;toks_img_geo geo={0};
+    if(!projectorMap){fprintf(stderr,"cannot map projector\n");exit(1);}
     NSData *data=[NSData dataWithContentsOfFile:[NSString stringWithUTF8String:image]];
-    if(!projectorMap||!data||toks_img_load_mem(&ctx,config,sizeof config-1,NULL)<0||toks_img_inspect(ctx,data.bytes,data.length,NULL,&geo)<0||geo.rgb_bytes>3*4194304||!geo.rgb_bytes||geo.padded_w%32||geo.padded_h%32){fprintf(stderr,"invalid image or processor\n");exit(1);}
+    toks_img_geo geo={0};
+    toks_img_ctx *ctx=imageProcessor(data.bytes,data.length,available,&geo);
     View rgb=allocv(geo.rgb_bytes/4);if(toks_img_encode_rgb(ctx,data.bytes,data.length,rgb.b.contents,geo.rgb_bytes,&geo)<0)exit(1);toks_img_unload(ctx);
     if(getenv("Q38_DUMP_RGB")){FILE *f=fopen(getenv("Q38_DUMP_RGB"),"wb");uint32_t hw[]={geo.padded_w,geo.padded_h};if(!f||fwrite(hw,4,2,f)!=2||fwrite(rgb.b.contents,1,geo.rgb_bytes,f)!=geo.rgb_bytes||fclose(f))exit(3);}
     uint32_t grid[]={geo.padded_w/16,geo.padded_h/16,getenv("Q38_HALFPIX")?1:0,0};imageWidth=grid[0]/2;imageHeight=grid[1]/2;
     unsigned m=grid[0]*grid[1],cap=(m+127)&~127u;
     View input=allocv(cap*1152),norm=allocv(cap*1152),work=allocv(cap*4304),att=allocv(cap*1152),res=allocv(cap*1152);
     visual=allocv(cap/4*5120);
+    memoryReport("vision-buffers");
     id<MTLCommandBuffer> cb=[queue commandBuffer];enc=begin(cb);
 #define CHECK38(v,count) do { if(getenv("Q38_CHECK")){ \
     finish(cb); \

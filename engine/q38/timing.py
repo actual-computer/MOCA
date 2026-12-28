@@ -14,6 +14,15 @@ TEXT = 'Write a 150-word paragraph explaining how a bicycle gear system works.'
 SHOT = 'Return the center [x,y] of the first visible button on a 0 to 1000 scale.'
 rows = {}
 
+def gpu_idle(tag):
+    """Sample device utilization for 10 s before a row; printed so the log records it."""
+    u = []
+    for _ in range(10):
+        o = subprocess.run(['ioreg', '-r', '-d', '1', '-c', 'IOAccelerator'], capture_output=True, text=True).stdout
+        u.append(int(re.search(r'"Device Utilization %"=(\d+)', o).group(1)))
+        time.sleep(1)
+    print('GPU idle check', tag, 'max', max(u), 'mean', sum(u) / len(u), flush=True)
+
 def add(key, value):
     rows.setdefault(key, []).append(value)
     print(*key, round(value, 3), flush=True)
@@ -25,6 +34,7 @@ for quant in ['Q4_K_M', 'Q8_0']:
     env = dict(os.environ, MOCA_QWEN_QUANT=quant, MOCA_QWEN_DIR=root)
     model = f'{root}/qwen3.8-27b-{quant}-00001-of-00002.gguf'
     for trial in range(3):
+        gpu_idle(f'{quant} trial {trial}')
         out = run(['./qrun', root, quant, '128', '/dev/null', '9707', '11']).stdout
         add(('MOCA', quant, 'decode greedy tok/s'), float(re.search(r'wall ([0-9.]+)', out).group(1)))
         for spec in ['0', '1']:
@@ -43,6 +53,7 @@ for quant in ['Q4_K_M', 'Q8_0']:
         start = time.monotonic()
         run([f'{acpp}/build/bin/llama-mtmd-cli', '-m', model, '--mmproj', f'{root}/mmproj-qwen3.8-27b-BF16.gguf', '--image', image, '-p', SHOT, '--temp', '0', '-n', '32', '-ngl', '999'])
         add(('actual-cpp', quant, 'screenshot wall s'), time.monotonic() - start)
+    gpu_idle(f'{quant} llama-bench')
     for r in json.loads(run([f'{acpp}/build/bin/llama-bench', '-m', model, '-ngl', '999', '-p', '1024,8192', '-n', '128', '-r', '3', '-o', 'json']).stdout):
         key = f'prefill {r["n_prompt"]} tok/s' if r['n_prompt'] else 'decode tok/s'
         add(('actual-cpp', quant, key + ' (llama-bench best sample)'), max(r['samples_ts']))

@@ -71,7 +71,14 @@ static void prompt(const int *ids,unsigned length){
                 {View ws[]={W("attn_qkv.weight"),W("attn_gate.weight"),W("ssm_alpha.weight"),W("ssm_beta.weight")},rs[]={query,gate,alpha,beta};matrices(ws,rs,4,norm,m);}
                 RUN(convscan38,10240,nr,query,history[l],W("ssm_conv1d.weight"));
                 if(getenv("Q38_OLDSCAN"))RUN(scan38,196608,nr,query,alpha,beta,W("ssm_dt.bias"),W("ssm_a"),state[l],result);
-                else{RUN(qknorm38,32*32*m,NULL,query);RUN(scann38,196608,nr,query,alpha,beta,W("ssm_dt.bias"),W("ssm_a"),state[l],result);}
+                else{
+                    RUN(qknorm38,32*32*m,NULL,query);
+#ifdef Q38_TRI_BENCH
+                    if(getenv("Q38_TRI"))triScan(nr,query,alpha,beta,W("ssm_dt.bias"),W("ssm_a"),state[l],result);
+                    else
+#endif
+                    RUN(scann38,196608,nr,query,alpha,beta,W("ssm_dt.bias"),W("ssm_a"),state[l],result);
+                }
                 RUN(gate38,1536*m,NULL,result,W("ssm_norm.weight"),gate);
                 matrix(W("ssm_out.weight"),result,res,m);
             }

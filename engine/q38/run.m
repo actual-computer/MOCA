@@ -255,6 +255,9 @@ static int greedy(int token,int pos,int limit,int *out,double *gpu,int stop){
     return made;
 }
 #include "vision.inc"
+#ifdef Q38_TRI_BENCH
+#include "tri.inc"
+#endif
 #include "prompt.inc"
 #include "chat.inc"
 #include "checks.inc"
@@ -265,7 +268,7 @@ int main(int argc,char **argv){@autoreleasepool {
     if(argc==4 && !strcmp(argv[3],"rollback"))return rollback(argv[1],argv[2]);
     if(argc==11 && !strcmp(argv[3],"chat"))return chat(argv);
     if(argc==6 && !strcmp(argv[3],"vision")){
-        init(argv[1],argv[2],1);vision(argv[1],argv[5]);
+        init(argv[1],argv[2],1);vision(argv[1],argv[5],32768);
         size_t size=(size_t)imageWidth*imageHeight*5120;
         FILE *out=fopen(argv[4],"wb");if(!out||fwrite(visual.b.contents,4,size,out)!=size||fclose(out))return 3;return 0;
     }
