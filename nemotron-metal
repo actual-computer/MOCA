@@ -272,7 +272,8 @@ def cmd_serve(argv):
                         except BrokenPipeError: pass
                         return
                     return self._err(500, msg, "engine_error")
-                gen = int(stats.get("gen_tokens", 0)); fin = "length" if gen >= n else "stop"
+                gen = int(stats.get("completion_tokens", stats.get("gen_tokens", 0)))
+                fin = "length" if gen >= n else "stop"
                 usage = {"prompt_tokens": int(stats.get("prompt_tokens", 0)), "completion_tokens": gen,
                          "total_tokens": int(stats.get("prompt_tokens", 0)) + gen}
                 if stream:

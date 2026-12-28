@@ -51,4 +51,45 @@ check("clean: plain text kept", nm.clean("a\nb\n", final=True) == "a\nb")
 a = nm.engine_args("p", "s", "i.png", 64, 0.0, 1.0, True, True, True)
 check("engine args: greedy uses --spec, think, image", "--spec" in a and "--think" in a and a[a.index("--image") + 1] == "i.png")
 check("engine args: sampling drops --spec", "--spec" not in nm.engine_args("p", n=8, temp=0.7))
+# Exercise the actual HTTP handler with CPU fixtures for each engine's stderr schema.
+import http.server, json, threading, urllib.request
+from unittest.mock import patch
+
+
+def check_server(server):
+    with server:
+        url = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+        engine, key = ("qwen3.8-27b", "completion_tokens") if nm.QWEN else ("m5", "gen_tokens")
+        for stream in (False, True):
+            for count, reason in ((3, "length"), (2, "stop")):
+                stats = {"engine": engine, "prompt_tokens": 7, key: count}
+                proc = mock_engine.return_value
+                proc.stdout = io.BytesIO(b"hello")
+                proc.stderr = io.BytesIO(json.dumps(stats).encode())
+                proc.wait.return_value = 0
+                body = {"messages": [{"role": "user", "content": "hi"}], "stream": stream,
+                        "max_completion_tokens" if stream else "max_tokens": 3}
+                worker = threading.Thread(target=server.handle_request, daemon=True)
+                worker.start()
+                with urllib.request.urlopen(url, json.dumps(body).encode(), timeout=5) as response:
+                    if stream:
+                        events = [line[6:].strip() for line in response if line.startswith(b"data: ")]
+                        check("SSE terminator", events[-1] == b"[DONE]")
+                        result = json.loads(events[-2])
+                    else:
+                        result = json.load(response)
+                worker.join()
+                label = f"{engine} stream={stream} count={count}"
+                check(label + " usage", result["usage"] == {
+                    "prompt_tokens": 7, "completion_tokens": count, "total_tokens": 7 + count})
+                check(label + " finish", result["choices"][0]["finish_reason"] == reason)
+
+
+with patch.object(nm, "hw_check"), patch.object(nm, "need_engine"), patch.object(nm, "need_model"), \
+     patch.object(nm.subprocess, "Popen") as mock_engine, \
+     patch.object(http.server.ThreadingHTTPServer, "serve_forever", check_server):
+    for flags in ([], ["--model", "qwen3.8-27b"]):
+        with patch.object(sys, "argv", ["moca", "serve", "--port", "0", *flags]):
+            nm.main()
+
 print("cli smoke:", "PASS" if not fails else f"{fails} FAILED"); sys.exit(1 if fails else 0)
