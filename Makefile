@@ -45,6 +45,14 @@ test-tiny: engine
 test-toks: engine
 	@python3 tests/toks_smoke.py; rc=$$?; [ $$rc = 0 ] || [ $$rc = 77 ]
 
+# Public macOS CI runs test-cli; keep the Python checks standalone elsewhere.
+ifeq ($(shell uname -s),Darwin)
+.PHONY: test-qwen-image
+test-qwen-image: toks
+	$(MAKE) -C engine/q38 test-image
+
+test-cli: test-qwen-image
+endif
 test-cli:
 	python3 tests/cli_smoke.py
 
@@ -60,4 +68,5 @@ test-serve: engine
 
 clean:
 	$(MAKE) -C engine clean
+	$(RM) engine/q38/qrun engine/q38/qref engine/q38/qbench engine/q38/tri
 	trash metal/build 2>/dev/null || true

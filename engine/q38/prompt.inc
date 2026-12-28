@@ -1,7 +1,7 @@
 // Chunk-local scratch is separate from the greedy path. Padding never advances state.
 static View halfScratch;
 static int halfGemm;
-static void matrices(View *ws,View *rs,int count,View input,unsigned rows){
+static void halfMatrices(View *ws,View *rs,int count,View input,unsigned rows){
     // One half copy of the activations feeds every weight; column tiles are concatenated.
     uint32_t cfg[16]={0},tiles=0;
     for(int j=0;j<count;j++){const QTensor *t=ws[j].t;cfg[4*j]=t->dim[0];cfg[4*j+1]=t->dim[1];cfg[4*j+2]=t->bytes/t->dim[1];cfg[4*j+3]=t->type;tiles+=(cfg[4*j+1]+63)/64;}
@@ -16,7 +16,7 @@ static void matrices(View *ws,View *rs,int count,View input,unsigned rows){
 }
 static void matrix(View w,View input,View result,unsigned rows){
     const QTensor *t=w.t;
-    if(halfGemm){View ws[]={w},rs[]={result};matrices(ws,rs,1,input,rows);return;}
+    if(halfGemm){View ws[]={w},rs[]={result};halfMatrices(ws,rs,1,input,rows);return;}
     if(!getenv("Q38_SIMD") && !getenv("Q38_OLDVIS")){
         uint32_t shape[]={t->dim[0],t->dim[1],t->bytes/t->dim[1],t->type};
         profTag=t->name;profMark(@"gemmf38");profTag=NULL;
@@ -37,6 +37,11 @@ static void matrix(View w,View input,View result,unsigned rows){
     if(mpp)[enc setBytes:&rows length:4 atIndex:4];
     MTLSize tiles=mpp?MTLSizeMake((shape[1]+63)/64,(rows+63)/64,1):MTLSizeMake(shape[1]/16,(rows+31)/32,1);
     [enc dispatchThreadgroups:tiles threadsPerThreadgroup:MTLSizeMake(128,1,1)];
+}
+static void matrices(View *ws,View *rs,int count,View input,unsigned rows){
+    if(halfGemm){halfMatrices(ws,rs,count,input,rows);return;}
+    // The float path has no half scratch and dispatches one projection at a time.
+    for(int j=0;j<count;j++)matrix(ws[j],input,rs[j],rows);
 }
 static void prompt(const int *ids,unsigned length){
     enum { BLOCK=256 };
