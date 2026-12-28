@@ -2,6 +2,8 @@
 
 # MOCA
 
+For the experimental Qwen3.8-27B backend, see [setup, test results and limitations](HANDOFF.md). Nemotron remains the default.
+
 **Metal Open Computer Agent.** NOCA's model on a Mac: a from-scratch C + Metal inference engine for **NVIDIA Nemotron 3.5 Super VL (120B-A12B, NVFP4)** on an Apple **M5 Max with 128 GB**. Text and screenshots in, OpenAI-compatible server out. No llama.cpp, MLX, or PyTorch at runtime.
 
 > MOCA is based on NVIDIA's [NOCA](https://github.com/NVIDIA/NOCA) (NVIDIA Open Computer Agent): same idea, same model, brought to Apple silicon with Metal. The inference engine is our own code (no NOCA source is included); NOCA is Apache-2.0 and is credited in [NOTICE](NOTICE).

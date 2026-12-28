@@ -1,7 +1,7 @@
 """Per-process GPU busy % from IORegistry AGXDeviceUserClient accumulatedGPUTime deltas. usage: gpuwho.py [secs] [n]"""
 import re, subprocess, sys, time
 def snap():
-    out = subprocess.run(["ioreg", "-l", "-w0", "-c", "AGXDeviceUserClient"], capture_output=True, text=True).stdout
+    out = subprocess.run(["ioreg", "-l", "-w0", "-c", "AGXDeviceUserClient"], capture_output=True, text=True, errors="replace").stdout
     d, cur = {}, None
     for line in out.splitlines():
         m = re.search(r'"IOUserClientCreator" = "pid (\d+), ([^"]*)"', line)
