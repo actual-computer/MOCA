@@ -13,4 +13,8 @@ typedef struct {
 } QShard;
 int q_open(QShard *, const char *);
 void q_close(QShard *);
+typedef enum { Q_TEXT, Q_VISION, Q_MTP } QSchema;
+// Two parsed shards for text, one for either auxiliary model.
+int q_schema(const QShard *, QSchema);
+int q_open_aux(QShard *, const char *, QSchema);
 const QTensor *q_find(const QShard *, const char *);

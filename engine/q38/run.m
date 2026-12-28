@@ -99,6 +99,10 @@ static void init(const char *dir,const char *quant,int cap){
     for(int i=0;i<2;i++){
         char path[4096];snprintf(path,sizeof path,"%s/qwen3.8-27b-%s-%05d-of-00002.gguf",dir,quant,i+1);
         QShard *s=shards+i;if(!q_open(s,path)){fprintf(stderr,"cannot load %s\n",path);exit(1);}
+    }
+    if(!q_schema(shards,Q_TEXT))exit(1);
+    for(int i=0;i<2;i++){
+        QShard *s=shards+i;
         size_t p=getpagesize();maps[i]=[dev newBufferWithBytesNoCopy:(void *)s->data length:(s->length+p-1)&~(p-1) options:0 deallocator:nil];if(!maps[i])exit(1);
     }
     if(!getenv("Q38_NOTOUCH")){
@@ -254,12 +258,16 @@ static int greedy(int token,int pos,int limit,int *out,double *gpu,int stop){
     }
     return made;
 }
+#define q_open(s,path) q_open_aux(s,path,Q_VISION)
 #include "vision.inc"
+#undef q_open
 #ifdef Q38_TRI_BENCH
 #include "tri.inc"
 #endif
 #include "prompt.inc"
+#define q_open(s,path) q_open_aux(s,path,Q_MTP)
 #include "chat.inc"
+#undef q_open
 #include "checks.inc"
 int main(int argc,char **argv){@autoreleasepool {
     if(argc==2 && !strcmp(argv[1],"tiny"))return tiny();
