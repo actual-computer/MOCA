@@ -1,6 +1,6 @@
 # nemotron-metal: one `make` builds everything (toks submodule, Metal library, engine); `make test` runs the
 # no-GPU-weights checks. Engine-only targets: make -C engine [METAL=0], make -C metal.
-.PHONY: all engine metal toks cpu test test-tiny test-toks test-cli test-serve test-rollback check-verbatim clean submodules
+.PHONY: all engine metal toks cpu test test-tiny test-toks test-cli test-stream test-serve test-rollback check-verbatim clean submodules
 
 all: engine
 
@@ -23,7 +23,7 @@ cpu: toks   # CPU-only engine (engine/m5-cpu), no Metal
 # TINY at an existing copy), toks parity on the 8 gate prompts (skipped without the checkpoint tokenizer), CLI
 # argument/hardware checks, license verbatim check, and the spec-rollback test once it lands (tests/rollback.sh).
 TINY ?= engine/test/tiny
-test: all test-tiny test-toks test-cli check-verbatim test-rollback
+test: all test-tiny test-toks test-cli test-stream check-verbatim test-rollback
 	@echo "make test: all passed"
 
 test-tiny: engine
@@ -35,6 +35,9 @@ test-toks: engine
 
 test-cli:
 	python3 tests/cli_smoke.py
+
+test-stream:
+	python3 tests/serve_stream.py
 
 check-verbatim:
 	python3 scripts/check-verbatim.py

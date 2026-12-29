@@ -45,7 +45,7 @@ Use `moca` to run **NVIDIA Nemotron 3.5 Super VL (120B-A12B, NVFP4)** locally on
   - `max_tokens` / `max_completion_tokens`: default is small; for complex UI reasoning or `--think`, set `1024`–`2048`.
   - `temperature` / `top_p`: omit or set `0` for deterministic greedy + MTP speculative decoding.
   - `think` (or `chat_template_kwargs.enable_thinking`): boolean to enable reasoning traces.
-  - `stream`: `true` returns SSE framing (output is emitted once generation completes).
+  - `stream`: `true` returns server-sent events, with text as it is generated.
 - Responses include `usage` and engine `timings`. Check HTTP status and response body even when the transport succeeds.
 
 ### Computer-Use Loop (Screenshot -> Grounding -> Action)
