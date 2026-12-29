@@ -88,7 +88,13 @@ static float *read_image(const char *p, int *H, int *W) {
   fclose(f); return px;
 }
 
-static void dump_cb(const float *lg, int V, void *ud) { fwrite(lg, 4, V, (FILE *)ud); }
+// Called by generate() right after each token is stored in out[]: dumps its logits and/or prints its text at once.
+typedef struct { FILE *dump; const int *out; int i, text; } emit_t;
+static void emit_cb(const float *lg, int V, void *ud) {
+  emit_t *e = ud; int id = e->out[e->i++];
+  if (e->dump) fwrite(lg, 4, V, e->dump);
+  if (e->text) { const char *q; size_t k = tok_stream_push(id, &q); if (k) { fwrite(q, 1, k, stdout); fflush(stdout); } }
+}
 
 int main(int argc, char **argv) {
   const char *mpath = NULL, *cfg = NULL, *pfile = NULL, *ids_s = NULL, *dump = NULL, *dumpp = NULL, *img = NULL, *kern = "neon";
@@ -184,13 +190,14 @@ int main(int argc, char **argv) {
   g_prof_on = bench; double tgen0 = now_s();
   FILE *df = dump ? fopen(dump, "wb") : NULL;
   int *out = malloc(sizeof(int) * (n + 2)); double stt[4];
-  int ng = generate(&m, s, ids, x, T, n, temp, top_p, seed, spec, eos, out, stt, df ? dump_cb : NULL, df);
+  emit_t em = {df, out, 0, prompt != NULL};   // text: decoded by toks' streaming detokenizer (hf decode_stream semantics)
+  if (prompt) tok_stream_begin();
+  int ng = generate(&m, s, ids, x, T, n, temp, top_p, seed, spec, eos, out, stt, df || prompt ? emit_cb : NULL, &em);
   double tgen = now_s() - tgen0; if (df) fclose(df);
   if (ids_out) { FILE *f = fopen(ids_out, "w"); for (int i = 0; i < ng; i++) fprintf(f, "%d%c", out[i], i + 1 < ng ? ' ' : '\n'); fclose(f); }
   FILE *bo = stdout;
-  if (prompt) {   // decoded answer via toks' streaming detokenizer (hf decode_stream semantics)
-    const char *q; size_t k; tok_stream_begin();
-    for (int i = 0; i < ng; i++) if ((k = tok_stream_push(out[i], &q))) fwrite(q, 1, k, stdout);
+  if (prompt) {   // what the detokenizer still holds, then the final newline
+    const char *q; size_t k;
     if ((k = tok_stream_end(&q))) fwrite(q, 1, k, stdout);
     fputc('\n', stdout); fflush(stdout); bo = stderr;
   } else for (int i = 0; i < ng; i++) printf("%d%c", out[i], i + 1 < ng ? ' ' : '\n');

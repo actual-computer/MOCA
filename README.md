@@ -95,7 +95,7 @@ Provenance: every number was measured on an Apple M5 Max (128 GB) in December 20
 
 - One model, one machine class. No multi-GPU, no other Macs, no other models.
 - Server: single stream; one image per request; the engine renders one system + one user turn, so earlier turns of a conversation are folded into the user message as a transcript; no tool-call parsing.
-- Output arrives when generation finishes (the engine is not yet token-streaming to the server; SSE framing is in place). Each request starts the engine (~1 s of Metal init over page-cached weights).
+- Each request starts the engine (~1 s of Metal init over page-cached weights).
 - Context is bounded by prompt + `max_tokens`; very long contexts are untested.
 
 ## Development and Contributing
