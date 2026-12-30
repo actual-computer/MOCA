@@ -30,15 +30,16 @@ kernel void mpp38(device const uchar *w,device float *input,device float *out,co
 }
 // Decode 16 consecutive K values of one GGUF row into threadgroup half. k0%16==0.
 inline void deq16(device const uchar *row,uint type,uint k0,threadgroup half *dst){
-    if(type==30){device const ushort *p=(device const ushort *)row+k0;for(uint i=0;i<16;i++)dst[i]=half(as_type<float>(uint(p[i])<<16));return;}
-    if(type==8){device const uchar *p=row+34*(k0/32);float d=scale16(p);device const char *q=(device const char *)(p+2+k0%32);for(uint i=0;i<16;i++)dst[i]=half(d*float(q[i]));return;}
+    threadgroup half4 *dst4=(threadgroup half4 *)dst;
+    if(type==30){device const ushort4 *p=(device const ushort4 *)((device const ushort *)row+k0);for(uint u=0;u<4;u++)dst4[u]=half4(as_type<float4>(uint4(p[u])<<16));return;}
+    if(type==8){device const uchar *p=row+34*(k0/32);float d=scale16(p);device const char *q=(device const char *)(p+2+k0%32);for(uint u=0;u<4;u++){uint e=4*u;dst4[u]=half4(d*float4(q[e],q[e+1],q[e+2],q[e+3]));}return;}
     if(type==12){
         device const uchar *p=row+144*(k0/256);uint i0=k0%256,j=i0/32;device const uchar *s=p+4;
         uint d=j<4?s[j]&63:(s[j+4]&15)+16*(s[j-4]>>6);
         uint m=j<4?s[j+4]&63:(s[j+4]>>4)+16*(s[j]>>6);
         float D=scale16(p)*d,Mn=scale16(p+2)*m;uint sh=4*(j%2);
         device const uchar4 *q=(device const uchar4 *)(p+16+i0/64*32+i0%32);
-        for(uint u=0;u<4;u++){uchar4 v=q[u];float4 f=float4((v>>sh)&15)*D-Mn;for(uint e=0;e<4;e++)dst[4*u+e]=half(f[e]);}
+        for(uint u=0;u<4;u++){uchar4 v=q[u];dst4[u]=half4(float4((v>>sh)&15)*D-Mn);}
         return;
     }
     device const uchar *p=row+210*(k0/256);uint i0=k0%256;
@@ -46,9 +47,33 @@ inline void deq16(device const uchar *row,uint type,uint k0,threadgroup half *ds
     device const uchar *L=p+i0/128*64+i0%64,*H=p+128+i0/128*32+i0%32;
     uint ls=i0%128>=64?4:0,hs=2*(i0/32%4);
     // Q6_K blocks are 210 bytes, so byte loads only.
-    for(uint e=0;e<16;e++)dst[e]=half(d*float(int(((L[e]>>ls)&15)|(((H[e]>>hs)&3)<<4))-32));
+    for(uint u=0;u<4;u++){
+        uint e=4*u;
+        uchar4 lv=uchar4(L[e],L[e+1],L[e+2],L[e+3]);
+        uchar4 hv=uchar4(H[e],H[e+1],H[e+2],H[e+3]);
+        dst4[u]=half4(d*float4(int4(((lv>>ls)&15)|(((hv>>hs)&3)<<4))-32));
+    }
 }
 kernel void tohalf38(device const float4 *x,device half4 *y,uint i [[thread_position_in_grid]]){y[i]=half4(x[i]);}
+kernel void rmsh38(device const float4 *x,device const float4 *w,device half4 *y,uint l [[thread_index_in_simdgroup]],uint idx [[thread_position_in_grid]]){
+    x+=1280*(idx/32);y+=1280*(idx/32);
+    float s=0;for(uint i=l;i<1280;i+=32)s+=dot(x[i],x[i]);
+    float a=rsqrt(simd_sum(s)/5120+1e-6f);
+    for(uint i=l;i<1280;i+=32)y[i]=half4(x[i]*a*w[i]);
+}
+kernel void addrmsh38(device float4 *x,device const float4 *r,device const float4 *w,device half4 *y,uint l [[thread_index_in_simdgroup]],uint idx [[thread_position_in_grid]]){
+    x+=1280*(idx/32);r+=1280*(idx/32);y+=1280*(idx/32);
+    float s=0;for(uint i=l;i<1280;i+=32){float4 v=x[i]+r[i];x[i]=v;s+=dot(v,v);}
+    float a=rsqrt(simd_sum(s)/5120+1e-6f);
+    for(uint i=l;i<1280;i+=32)y[i]=half4(x[i]*a*w[i]);
+}
+kernel void swigluh38(device const float4 *x,device const float4 *y,device half4 *o,uint i [[thread_position_in_grid]]){
+    float4 v=x[i];o[i]=half4(v*y[i]/(1+exp(-v)));
+}
+kernel void gateh38(device const float4 *x,device const float4 *w,device const float4 *z,device half4 *o,uint i [[thread_position_in_grid]]){
+    float4 v=x[i];v*=rsqrt(simd_sum(dot(v,v))/128+1e-6f);
+    o[i]=half4(v*w[i%32]*z[i]/(1+exp(-z[i])));
+}
 // 128 rows x 64 columns per threadgroup, half activations, FP32 accumulation.
 // Up to four weights of the same input in one dispatch: column tiles are concatenated.
 kernel void gemm38(device const uchar *w0 [[buffer(0)]],device half *input [[buffer(1)]],device float *out0 [[buffer(2)]],constant uint4 *cfgs [[buffer(3)]],constant uint4 &ctl [[buffer(4)]],
