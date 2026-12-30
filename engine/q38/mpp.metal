@@ -28,6 +28,49 @@ kernel void mpp38(device const uchar *w,device float *input,device float *out,co
         uint row=r+ij[1],col=c+ij[0];if(row<rows && col<cfg.y)out[row*N+col]=acc[i];
     }
 }
+// Decode 32 Q4_K weights (low nibbles -> dstLo, high nibbles -> dstLo+32) from 16 qs bytes in one pass.
+inline void deq32_q4k(device const uchar *row,uint k,uint part,threadgroup half *dstRow){
+    uint g=(k%256)/64+(part>>1),off16=(part&1)*16;
+    device const uchar *p=row+144*(k/256);device const uchar *s=p+4;
+    uint j0=2*g,j1=j0+1;
+    uint d0,m0,d1,m1;
+    if(j0<4){
+        d0=s[j0]&63;m0=s[j0+4]&63;
+        d1=s[j1]&63;m1=s[j1+4]&63;
+    }else{
+        d0=(s[j0+4]&15)+16*(s[j0-4]>>6);m0=(s[j0+4]>>4)+16*(s[j0]>>6);
+        d1=(s[j1+4]&15)+16*(s[j1-4]>>6);m1=(s[j1+4]>>4)+16*(s[j1]>>6);
+    }
+    float ds=scale16(p),ms=scale16(p+2);
+    float D0=ds*d0,Mn0=ms*m0,D1=ds*d1,Mn1=ms*m1;
+    device const uchar4 *q=(device const uchar4 *)(p+16+g*32+off16);
+    threadgroup half4 *lo=(threadgroup half4 *)(dstRow+(part>>1)*64+off16);
+    threadgroup half4 *hi=lo+8;
+    for(uint u=0;u<4;u++){
+        uchar4 v=q[u];
+        lo[u]=half4(float4(v&15)*D0-Mn0);
+        hi[u]=half4(float4(v>>4)*D1-Mn1);
+    }
+}
+// Decode 32 Q6_K weights (elements part*16..+15 and +64..+79 of half h) from 16 ql + 16 qh bytes in one pass.
+inline void deq32_q6k(device const uchar *row,uint k,uint part,threadgroup half *dstRow){
+    device const uchar *p=row+210*(k/256);
+    uint h=(k%256)/128;
+    float d=scale16(p+208);
+    float d0=d*float(as_type<char>(p[192+8*h+part]));
+    float d1=d*float(as_type<char>(p[192+8*h+4+part]));
+    device const ushort *L=(device const ushort *)(p+64*h+16*part);
+    device const ushort *H=(device const ushort *)(p+128+32*h+16*(part&1));
+    uint hs0=2*(part>>1),hs1=hs0+4;
+    threadgroup half4 *lo=(threadgroup half4 *)(dstRow+16*part);
+    threadgroup half4 *hi=lo+16;
+    for(uint u=0;u<4;u++){
+        uchar4 lv=as_type<uchar4>(ushort2(L[2*u],L[2*u+1]));
+        uchar4 hv=as_type<uchar4>(ushort2(H[2*u],H[2*u+1]));
+        lo[u]=half4(d0*float4(int4((lv&15)|(((hv>>hs0)&3)<<4))-32));
+        hi[u]=half4(d1*float4(int4((lv>>4)|(((hv>>hs1)&3)<<4))-32));
+    }
+}
 // Decode 16 consecutive K values of one GGUF row into threadgroup half. k0%16==0.
 inline void deq16(device const uchar *row,uint type,uint k0,threadgroup half *dst){
     threadgroup half4 *dst4=(threadgroup half4 *)dst;
@@ -79,23 +122,34 @@ kernel void gateh38(device const float4 *x,device const float4 *w,device const f
 kernel void gemm38(device const uchar *w0 [[buffer(0)]],device half *input [[buffer(1)]],device float *out0 [[buffer(2)]],constant uint4 *cfgs [[buffer(3)]],constant uint4 &ctl [[buffer(4)]],
     device const uchar *w1 [[buffer(5)]],device float *out1 [[buffer(6)]],device const uchar *w2 [[buffer(7)]],device float *out2 [[buffer(8)]],device const uchar *w3 [[buffer(9)]],device float *out3 [[buffer(10)]],
     uint2 tile [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]]){
-    threadgroup half bt[4096];
+    threadgroup half bt[8192];
     uint seg=0,tx=tile.x;
     while(seg<3 && tx>=(cfgs[seg].y+63)/64){tx-=(cfgs[seg].y+63)/64;seg++;}
     device const uchar *w=seg==0?w0:seg==1?w1:seg==2?w2:w3;device float *out=seg==0?out0:seg==1?out1:seg==2?out2:out3;
     uint4 cfg=cfgs[seg];uint rows=ctl.x;
     int r=tile.y*128,c=tx*64,K=cfg.x,N=cfg.y;
     tensor<device half,dextents<int32_t,2>,tensor_inline> x(input,dextents<int32_t,2>(K,rows));
-    tensor<threadgroup half,dextents<int32_t,2>,tensor_inline> b(bt,dextents<int32_t,2>(64,64));
-    constexpr auto spec=matmul2d_descriptor(128,64,64,false,true,false,matmul2d_descriptor::mode::multiply_accumulate);
+    tensor<threadgroup half,dextents<int32_t,2>,tensor_inline> b(bt,dextents<int32_t,2>(128,64));
+    constexpr auto spec=matmul2d_descriptor(128,64,128,false,true,false,matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<spec,execution_simdgroups<8>> op;
     auto first=x.slice(0,r);
     auto acc=op.get_destination_cooperative_tensor<decltype(first),decltype(b),float>();
     for(ushort i=0;i<acc.get_capacity();i++)if(acc.is_valid_element(i))acc[i]=0;
     uint n=tid/4,part=tid%4;device const uchar *row=w+size_t(c+n)*cfg.z;
-    for(int k=0;k<K;k+=64){
-        uint k0=k+16*part;threadgroup half *dst=bt+n*64+16*part;
-        if(c+int(n)<N && int(k0)<K)deq16(row,cfg.w,k0,dst);else for(uint e=0;e<16;e++)dst[e]=0;
+    for(int k=0;k<K;k+=128){
+        if(c+int(n)<N && k+128<=K){
+            if(cfg.w==12)deq32_q4k(row,uint(k),part,bt+n*128);
+            else if(cfg.w==14)deq32_q6k(row,uint(k),part,bt+n*128);
+            else{
+                uint k0=k+16*part;threadgroup half *dst=bt+n*128+16*part;
+                deq16(row,cfg.w,k0,dst);deq16(row,cfg.w,k0+64,dst+64);
+            }
+        }else{
+            uint k0=k+16*part;threadgroup half *dst=bt+n*128+16*part;
+            if(c+int(n)<N && int(k0)<K)deq16(row,cfg.w,k0,dst);else for(uint e=0;e<16;e++)dst[e]=0;
+            uint k1=k0+64;threadgroup half *dst1=dst+64;
+            if(c+int(n)<N && int(k1)<K)deq16(row,cfg.w,k1,dst1);else for(uint e=0;e<16;e++)dst1[e]=0;
+        }
         threadgroup_barrier(mem_flags::mem_threadgroup);
         auto a=x.slice(k,r);op.run(a,b,acc);
         threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -103,6 +157,56 @@ kernel void gemm38(device const uchar *w0 [[buffer(0)]],device half *input [[buf
     for(ushort i=0;i<acc.get_capacity();i++)if(acc.is_valid_element(i)){
         auto ij=acc.get_multidimensional_index(i);
         int row2=r+ij[1],col=c+ij[0];if(row2<int(rows) && col<N)out[row2*N+col]=acc[i];
+    }
+}
+// Fused FFN gate + up + SwiGLU -> half output (128x64x128 MPP tile: cols 0..31=gate, 32..63=up).
+kernel void ffn_swiglu38(device const uchar *wg [[buffer(0)]],device const uchar *wu [[buffer(1)]],device half *input [[buffer(2)]],device half *out [[buffer(3)]],constant uint4 *cfgs [[buffer(4)]],constant uint &rows [[buffer(5)]],
+    uint2 tile [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]]){
+    threadgroup half bt[8192];
+    uint4 cg=cfgs[0],cu=cfgs[1];
+    int r=tile.y*128,c=tile.x*32,K=cg.x,N=cg.y;
+    tensor<device half,dextents<int32_t,2>,tensor_inline> x(input,dextents<int32_t,2>(K,rows));
+    tensor<threadgroup half,dextents<int32_t,2>,tensor_inline> b(bt,dextents<int32_t,2>(128,64));
+    constexpr auto spec=matmul2d_descriptor(128,64,128,false,true,false,matmul2d_descriptor::mode::multiply_accumulate);
+    matmul2d<spec,execution_simdgroups<8>> op;
+    auto first=x.slice(0,r);
+    auto acc=op.get_destination_cooperative_tensor<decltype(first),decltype(b),float>();
+    for(ushort i=0;i<acc.get_capacity();i++)if(acc.is_valid_element(i))acc[i]=0;
+    uint n=tid/4,part=tid%4;
+    bool isU=n>=32;uint rn=n&31;
+    uint4 myCfg=isU?cu:cg;
+    device const uchar *myRow=(isU?wu:wg)+size_t(c+rn)*myCfg.z;
+    for(int k=0;k<K;k+=128){
+        if(c+int(rn)<N && k+128<=K){
+            if(myCfg.w==12)deq32_q4k(myRow,uint(k),part,bt+n*128);
+            else if(myCfg.w==14)deq32_q6k(myRow,uint(k),part,bt+n*128);
+            else{
+                uint k0=k+16*part;threadgroup half *dst=bt+n*128+16*part;
+                deq16(myRow,myCfg.w,k0,dst);deq16(myRow,myCfg.w,k0+64,dst+64);
+            }
+        }else{
+            uint k0=k+16*part;threadgroup half *dst=bt+n*128+16*part;
+            if(c+int(rn)<N && int(k0)<K)deq16(myRow,myCfg.w,k0,dst);else for(uint e=0;e<16;e++)dst[e]=0;
+            uint k1=k0+64;threadgroup half *dst1=dst+64;
+            if(c+int(rn)<N && int(k1)<K)deq16(myRow,myCfg.w,k1,dst1);else for(uint e=0;e<16;e++)dst1[e]=0;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto a=x.slice(k,r);op.run(a,b,acc);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    threadgroup float *tf=(threadgroup float *)bt;
+    uint r0=tid/32,c0=tid%32;
+    for(int rb=0;rb<128;rb+=64){
+        for(ushort i=0;i<acc.get_capacity();i++)if(acc.is_valid_element(i)){
+            auto ij=acc.get_multidimensional_index(i);
+            int rr=ij[1]-rb;if(rr>=0 && rr<64)tf[rr*64+ij[0]]=acc[i];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint u=0;u<8;u++){
+            uint rr=r0+8*u;int row2=r+rb+int(rr),col=c+int(c0);
+            if(row2<int(rows) && col<N){float g=tf[rr*64+c0];out[row2*N+col]=half(g*tf[rr*64+32+c0]/(1.0f+exp(-g)));}
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 }
 // Causal prompt attention on the matrix units. One threadgroup: 32 query tokens of one head.

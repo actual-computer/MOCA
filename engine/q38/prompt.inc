@@ -7,9 +7,10 @@ static void halfMatricesEx(View *ws,View *rs,int count,View input,unsigned rows,
     for(int j=0;j<count;j++){const QTensor *t=ws[j].t;cfg[4*j]=t->dim[0];cfg[4*j+1]=t->dim[1];cfg[4*j+2]=t->bytes/t->dim[1];cfg[4*j+3]=t->type;tiles+=(cfg[4*j+1]+63)/64;}
     for(int j=count;j<4;j++)cfg[4*j+1]=1u<<30;
     if(convert)RUN(tohalf38,rows*cfg[0]/4,NULL,input,halfScratch);
+    View inBuf=convert?halfScratch:input;
     profTag=ws[0].t->name;profMark(@"gemm38");profTag=NULL;
     [enc setComputePipelineState:pipes[@"gemm38"]];
-    [enc setBuffer:ws[0].b offset:ws[0].off atIndex:0];[enc setBuffer:halfScratch.b offset:0 atIndex:1];[enc setBuffer:rs[0].b offset:rs[0].off atIndex:2];
+    [enc setBuffer:ws[0].b offset:ws[0].off atIndex:0];[enc setBuffer:inBuf.b offset:inBuf.off atIndex:1];[enc setBuffer:rs[0].b offset:rs[0].off atIndex:2];
     [enc setBytes:cfg length:64 atIndex:3];uint32_t ctl[]={rows,0,0,0};[enc setBytes:ctl length:16 atIndex:4];
     for(int j=1;j<4;j++){View w2=ws[j<count?j:0],r2=rs[j<count?j:0];[enc setBuffer:w2.b offset:w2.off atIndex:3+2*j];[enc setBuffer:r2.b offset:r2.off atIndex:4+2*j];}
     [enc dispatchThreadgroups:MTLSizeMake(tiles,(rows+127)/128,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
@@ -69,7 +70,7 @@ static void prompt(const int *ids,unsigned length){
             }
             if(l%4==3){
                 View k=at(keys[l],pos*4096),v=at(values[l],pos*4096);
-                {View ws[]={W("attn_q.weight"),W("attn_k.weight"),W("attn_v.weight")},rs[]={query,k,v};if(halfGemm)halfMatricesEx(ws,rs,3,norm,m,NO);else matrices(ws,rs,3,norm,m);}
+                {View ws[]={W("attn_q.weight"),W("attn_k.weight"),W("attn_v.weight")},rs[]={query,k,v};if(halfGemm)halfMatricesEx(ws,rs,3,halfScratch,m,NO);else matrices(ws,rs,3,norm,m);}
                 uint32_t cfg[]={512,pos,visionBase,visionGrid};RUN(rope38,768*m,cfg,query,W("attn_q_norm.weight"));
                 cfg[0]=256;RUN(rope38,128*m,cfg,k,W("attn_k_norm.weight"));
                 if(getenv("Q38_OLDATT")){cfg[0]=pos+1;RUN(att38,768*m,cfg,query,keys[l],values[l],result);}
@@ -80,7 +81,7 @@ static void prompt(const int *ids,unsigned length){
                 }
                 matrix(W("attn_output.weight"),result,res,m);
             }else{
-                {View ws[]={W("attn_qkv.weight"),W("attn_gate.weight"),W("ssm_alpha.weight"),W("ssm_beta.weight")},rs[]={query,gate,alpha,beta};if(halfGemm)halfMatricesEx(ws,rs,4,norm,m,NO);else matrices(ws,rs,4,norm,m);}
+                {View ws[]={W("attn_qkv.weight"),W("attn_gate.weight"),W("ssm_alpha.weight"),W("ssm_beta.weight")},rs[]={query,gate,alpha,beta};if(halfGemm)halfMatricesEx(ws,rs,4,halfScratch,m,NO);else matrices(ws,rs,4,norm,m);}
                 RUN(convscan38,10240,nr,query,history[l],W("ssm_conv1d.weight"));
                 if(getenv("Q38_OLDSCAN"))RUN(scan38,196608,nr,query,alpha,beta,W("ssm_dt.bias"),W("ssm_a"),state[l],result);
                 else{
@@ -93,7 +94,7 @@ static void prompt(const int *ids,unsigned length){
                 }
                 if(halfGemm){
                     RUN(gateh38,1536*m,NULL,result,W("ssm_norm.weight"),gate,halfScratch);
-                    View ws[]={W("ssm_out.weight")},rs[]={res};halfMatricesEx(ws,rs,1,result,m,NO);
+                    View ws[]={W("ssm_out.weight")},rs[]={res};halfMatricesEx(ws,rs,1,halfScratch,m,NO);
                 }else{
                     RUN(gate38,1536*m,NULL,result,W("ssm_norm.weight"),gate);
                     matrix(W("ssm_out.weight"),result,res,m);
@@ -101,8 +102,17 @@ static void prompt(const int *ids,unsigned length){
             }
             if(halfGemm){
                 RUN(addrmsh38,32*m,NULL,input,res,W("post_attention_norm.weight"),halfScratch);
-                {View ws[]={W("ffn_gate.weight"),W("ffn_up.weight")},rs[]={f,u};halfMatricesEx(ws,rs,2,norm,m,NO);}
-                RUN(swigluh38,4352*m,NULL,f,u,halfScratch);
+                {
+                    View wg=W("ffn_gate.weight"),wu=W("ffn_up.weight");
+                    const QTensor *tg=wg.t,*tu=wu.t;
+                    uint32_t fcfg[]={tg->dim[0],tg->dim[1],(uint32_t)(tg->bytes/tg->dim[1]),tg->type,tu->dim[0],tu->dim[1],(uint32_t)(tu->bytes/tu->dim[1]),tu->type};
+                    profTag=tg->name;profMark(@"ffn_swiglu38");profTag=NULL;
+                    [enc setComputePipelineState:pipes[@"ffn_swiglu38"]];
+                    [enc setBuffer:wg.b offset:wg.off atIndex:0];[enc setBuffer:wu.b offset:wu.off atIndex:1];
+                    [enc setBuffer:halfScratch.b offset:0 atIndex:2];[enc setBuffer:f.b offset:0 atIndex:3];
+                    [enc setBytes:fcfg length:32 atIndex:4];[enc setBytes:&m length:4 atIndex:5];
+                    [enc dispatchThreadgroups:MTLSizeMake((fcfg[1]+31)/32,(m+127)/128,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
+                }
                 {View ws[]={W("ffn_down.weight")},rs[]={res};halfMatricesEx(ws,rs,1,f,m,NO);}
             }else{
                 RUN(add38,5120*m,NULL,input,res);RUN(rms,32*m,NULL,input,W("post_attention_norm.weight"),norm);
