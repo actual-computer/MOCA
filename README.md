@@ -73,7 +73,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 - **Concurrency:** One request runs at a time; concurrent requests queue.
 - **Clients:** Any OpenAI-compatible client works with `base_url="http://127.0.0.1:8080/v1"` and any API key.
 
-In `serve` mode, MOCA stays loaded between requests and reads only what is new in the conversation. When a request brings a new screenshot, it reads everything after the system prompt again. `--no-cache` turns this off; `--ctx N` fixes the context size instead of growing it on demand. On the GPU, logits can differ slightly from a fresh read because the prompt is read in different pieces.
+In `serve` mode, MOCA stays loaded between requests and reads only what is new in the conversation. When a request brings a new screenshot, it reads again from the turn before that screenshot. `--no-cache` turns this off; `--ctx N` fixes the context size instead of growing it on demand. On the GPU, logits can differ slightly from a fresh read because the prompt is read in different pieces.
 
 ### 5. Use with Hermes, omp, Claude Code, or Codex
 
@@ -96,7 +96,7 @@ Provenance: every number was measured on an Apple M5 Max (128 GB) in December 20
 ## Limits
 
 - One model, one machine class. No multi-GPU, no other Macs, no other models.
-- Server: single stream; one image per request; the engine renders one system + one user turn, so earlier turns of a conversation are folded into the user message as a transcript; no tool-call parsing.
+- Server: single stream; one image per request; earlier turns are rendered as the checkpoint's own chat turns; no tool-call parsing.
 - One-shot `moca run` starts the engine per call (~1 s of Metal init over page-cached weights); `moca serve` keeps it loaded.
 - Context is bounded by prompt + `max_tokens`; very long contexts are untested.
 

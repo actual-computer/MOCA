@@ -136,18 +136,26 @@ def _text(content):
     return "\n".join(texts), images
 
 
+TURN = "<|im_end|>\n<|im_start|>"
+
+
 def flatten(messages):
-    """The engine renders one system + one user turn (toks chat template). Earlier turns are folded into the user
-    text as a transcript; only one image per request (the last one supplied)."""
-    system, convo, images = [], [], []
+    """The engine renders one system + one user turn (toks chat template). Earlier turns are written inside those two
+    texts as the checkpoint's own chat turns, so a conversation starts with the same tokens on every request and the
+    engine can reuse what it has read. One image per request (the last one supplied): the engine puts it at the start
+    of the user turn, so the turns before the one that holds it go at the end of the system text."""
+    system, turns, image, at = [], [], None, 0   # turns: (role, text); at: the turn that becomes the engine's user turn
     for m in messages:
-        txt, imgs = _text(m.get("content")); images += imgs
-        if m.get("role") in ("system", "developer"): system.append(txt)
-        else: convo.append((m.get("role", "user"), txt))
-    if not convo or convo[-1][0] != "user": raise ValueError("last message must be from the user")
-    if len(convo) == 1: user = convo[0][1]
-    else: user = "\n\n".join(f"[{r}]\n{t}" for r, t in convo[:-1]) + "\n\n[user]\n" + convo[-1][1]
-    return ("\n\n".join(system) or None), user, (images[-1] if images else None)
+        txt, imgs = _text(m.get("content")); role = m.get("role", "user")
+        if imgs: image, at = imgs[-1], len(turns)
+        if role in ("system", "developer"): system.append(txt); continue
+        last = role
+        if role == "assistant": turns.append((role, "<think></think>" + txt.split("</think>")[-1].rstrip()))
+        else: turns.append(("user", f"<tool_response>\n{txt}\n</tool_response>\n" if role == "tool" else txt))
+    if not turns or last != "user": raise ValueError("last message must be from the user")
+    at = next((i for i in range(at, len(turns)) if turns[i][0] == "user"), len(turns) - 1)
+    render = lambda ts: "".join(f"{TURN}{r}\n{t}" for r, t in ts)
+    return ("\n\n".join(system) + render(turns[:at])) or None, turns[at][1] + render(turns[at + 1:]), image
 
 
 STOPS = ("<|im_end|>", "<|endoftext|>", "</s>")

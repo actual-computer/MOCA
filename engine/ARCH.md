@@ -136,8 +136,10 @@ B's .S/.c files are compiled into `build/k/` from kernels/ sources (read-only us
     `--ctx` (or unrecoverable overflow), the server keeps the engine alive and returns HTTP 400.
 - Prefix cache (2 checkpoint slots, disabled by `--no-cache` which resets state every request):
   - Slot 0 is saved just before the image/user text, slot 1 just after the user text (byte offsets from `tok_chat()`).
-    Reuse always compares token IDs; `find_prefix_len()` only steps slot 0 back when its last newline would merge with
-    the text that follows.
+    `flatten()` in `nemotron-metal` renders earlier turns as real chat turns: those before the image's turn at the end
+    of the system text, the rest after it in the user text. So the next request starts with slot 1's tokens, and one
+    with a new image starts with slot 0's. Reuse always compares token IDs; `find_prefix_len()` only steps slot 0 back
+    when its last newline would merge with the text that follows.
   - Each slot stores token IDs, Mamba SSM+conv snapshots, the crossing hidden row `h_{L-1}` (so MTP continues
     from `mpos = L - 1` with `(h_{L-1}, ids[L])`), `has_mtp` (so `spec=1` never reuses a `spec=0` slot), and
     a 128-bit image hash+size (skipping `tok_image` and `vision_encode` when an unchanged image sits inside the
