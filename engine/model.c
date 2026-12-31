@@ -233,14 +233,23 @@ size_t state_bytes(const model *m, int ctx) {
   return (kv + ssm + conv + mkv) * sizeof(float);
 }
 
+extern int g_metal;
+
 state *state_new(const model *m, int ctx) {
   state *s = calloc(1, sizeof *s); s->max_ctx = ctx;
-  size_t kv = (size_t)m->n_attn * m->n_kv * ctx * m->head_dim;
-  s->k = calloc(kv, 4); s->v = calloc(kv, 4);
   s->ssm = calloc((size_t)m->n_mamba * m->m_heads * m->m_head_dim * m->d_state, 4);
   s->conv = calloc((size_t)m->n_mamba * (m->d_conv - 1) * m->conv_dim, 4);
-  if (m->has_mtp) { s->mk = calloc((size_t)m->n_kv * ctx * m->head_dim, 4); s->mv = calloc((size_t)m->n_kv * ctx * m->head_dim, 4); }
+  if (!g_metal) {
+    size_t kv = (size_t)m->n_attn * m->n_kv * ctx * m->head_dim;
+    s->k = calloc(kv, 4); s->v = calloc(kv, 4);
+    if (m->has_mtp) { s->mk = calloc((size_t)m->n_kv * ctx * m->head_dim, 4); s->mv = calloc((size_t)m->n_kv * ctx * m->head_dim, 4); }
+  }
   return s;
+}
+
+void state_free(state *s) {
+  if (!s) return;
+  free(s->k); free(s->v); free(s->ssm); free(s->conv); free(s->mk); free(s->mv); free(s);
 }
 
 void state_reset(const model *m, state *s) {

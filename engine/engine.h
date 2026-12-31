@@ -13,7 +13,8 @@ typedef struct jval {
   const char **keys;    // J_OBJ keys
   int n;
 } jval;
-jval *json_parse(const char *text, size_t len);     // never freed (process lifetime)
+jval *json_parse(const char *text, size_t len);
+void json_free(jval *v);
 jval *json_get(const jval *o, const char *key);
 double json_num(const jval *o, const char *key, double dflt);
 
@@ -96,8 +97,39 @@ typedef struct {
 int model_load(model *m, const char *bin_path, const char *config_path);
 tensor *model_find(model *m, const char *name);
 state *state_new(const model *m, int max_ctx);
+void state_free(state *s);
 void state_reset(const model *m, state *s);
 size_t state_bytes(const model *m, int max_ctx);
+
+// ---------------- prefix cache ----------------
+#define PCACHE_SLOTS 2
+typedef struct {
+  int has_img; uint64_t h0, h1; size_t sz; int ih, iw, intok;
+} img_key;
+typedef struct {
+  int valid, len, has_mtp, has_img;
+  int *ids;
+  float *ssm, *conv, *last_hid;
+  uint64_t img_h0, img_h1; size_t img_size;
+} pckpt;
+typedef struct {
+  pckpt slot[PCACHE_SLOTS];
+  img_key last_img;
+} pcache;
+void pcache_init(pcache *c);
+void pcache_free(pcache *c);
+void pcache_drop_after(pcache *c, int pos);
+int pcache_match(const pcache *c, const model *m, const int *ids, int T, int need_mtp, const img_key *ik);
+void metal_reset(model *m);
+void metal_state_save(model *m, float *ssm, float *conv);
+void metal_state_restore(model *m, const float *ssm, const float *conv);
+int generate(model *m, state *s, const int *ids, float *x, int T, int n, float temp, float top_p, uint64_t seed,
+             int spec, int eos, int *out, double *stats, void (*on_logits)(const float *, int, void *), void *ud);
+int generate_cached(model *m, state *s, pcache *cache, const int *ids, float *x, int T,
+                    int hit_slot, const int *save_slots, const int *save_lens, int nsave,
+                    const img_key *ik, int n, float temp, float top_p, uint64_t seed,
+                    int spec, int eos, int *out, double *stats,
+                    void (*on_logits)(const float *, int, void *), void *ud);
 // Run T tokens (embeddings x[T*H] already filled) from s->pos. Writes final hidden (pre norm_f) to hid
 // [T*H] if non-null and logits for the last `nlogits` rows into logits[nlogits*vocab].
 void forward(model *m, state *s, float *x, int T, float *hid_out, float *logits, int nlogits);

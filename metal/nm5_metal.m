@@ -112,8 +112,10 @@ static void setb(const void *p, int i) { NSUInteger o; id<MTLBuffer> b = res(p, 
 static void setw(const void *p, size_t n, int i) { NSUInteger o; id<MTLBuffer> b = res_span((uintptr_t)p, (uintptr_t)p + n, &o); [enc setBuffer:b offset:o atIndex:i]; }
 
 void nm5_mtl_begin(void) {
-  cb = [q commandBufferWithUnretainedReferences];
-  enc = [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
+  @autoreleasepool {   // no pool above us: without this, dropped speculative steps stay allocated for the life of the process
+    cb = [q commandBufferWithUnretainedReferences];
+    enc = [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
+  }
   argside ^= 1; argoff = argside ? ARGSZ / 2 : 0; npr = npw = nor = now_ = 0;
 }
 static id<MTLCommandBuffer> inflight[8]; static int nin;
@@ -575,13 +577,17 @@ int nm5_mtl_gemm_rows(int fmt, const void *W, int N, int K, float scale, int M, 
   tgemm(fmt, W, N, K, scale, M, A, ldx, y, ldy, flags); return 1;
 }
 
+// Scratch is never freed, and a resident engine sees many chunk sizes: round rows up to a power of two, so that all
+// outgrown buffers together are smaller than the one in use.
+static size_t grow2(size_t n, size_t row) { size_t r = 64; while (r * row < n) r *= 2; return r * row; }
+
 // Phase 6 prefill attention: rows queries (row r sees keys [0, base + r]) over the fp16 KV cache, one dispatch
 // (tops.metal pf_attn) instead of per-row decode attention. Returns 0 when unavailable (caller falls back).
 int nm5_mtl_attn_prefill(const float *qv, const uint16_t *Kc, const uint16_t *Vc, uint16_t *out, int nq, int nkv, int base, int rows, int ctx) {
   static uint16_t *Qh; static size_t cap;
   if (!tops() || !T_pfattn || !T_qprep) return 0;
   size_t n = (size_t)rows * nq * 128;
-  if (n > cap) { cap = n; Qh = nm5_mtl_alloc(n * 4); }
+  if (n > cap) { cap = grow2(n, (size_t)nq * 128); Qh = nm5_mtl_alloc(cap * 4); }
   int p[4] = {rows, nq, PFF, 0};
   rd(qv, n * 4); wr(Qh, n * (PFF ? 4 : 2)); op();
   [enc setComputePipelineState:T_qprep]; setb(qv, 0); setb(Qh, 1); [enc setBytes:p length:16 atIndex:2];
@@ -618,8 +624,8 @@ void nm5_mtl_moe_grouped(const void *wbase, size_t wspan, const uint64_t *tab, c
                          const uint32_t *idx, const float *wt, int k, int I, int L, int T, const uint16_t *xh, float *y) {
   static uint32_t *cnt, *off, *perm, *inv, *work, *ind; static uint16_t *Xp, *Hh; static float *Yd; static size_t cap;
   size_t n = (size_t)T * k;
-  if (n > cap) {   // scratch grows to the largest chunk seen (never freed)
-    cap = n; cnt = nm5_mtl_alloc(4096 * 4); g_moe_cnt = cnt;
+  if (n > cap) {   // scratch grows by doubling (never freed)
+    size_t n = cap = grow2((size_t)T * k, k); cnt = nm5_mtl_alloc(4096 * 4); g_moe_cnt = cnt;
     work = nm5_mtl_alloc((4096 + n / 32 + 64) * 8); ind = nm5_mtl_alloc(64); off = nm5_mtl_alloc(4096 * 4); perm = nm5_mtl_alloc(n * 4); inv = nm5_mtl_alloc(n * 4);
     Xp = nm5_mtl_alloc(n * L * 2); Hh = nm5_mtl_alloc(n * I * 2); Yd = nm5_mtl_alloc(n * L * 4);
   }

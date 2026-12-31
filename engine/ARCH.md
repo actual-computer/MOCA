@@ -120,3 +120,25 @@ B's .S/.c files are compiled into `build/k/` from kernels/ sources (read-only us
 - MTP input is norm_f(h) (was raw h): acceptance 94.6% on real weights; NM5_MTP_ORDER / NM5_MTP_HID knobs.
 - `--prompt-len N` (deterministic random prompt for bench/run.sh), `NM5_PREFAULT=1` (pre-map every page),
   `test/eval_real.sh` (accuracy gate on real weights), i64 tensors skipped.
+
+## Resident serve mode & prefix cache (`--serve`)
+- `m5 --model <dir> --serve [--ctx N] [--no-cache]` keeps weights, Metal buffers and tokenizer loaded across
+  requests, reading one JSON object per stdin line (`prompt`, `system`, `think`, `image`, `n`, `temp`, `top_p`,
+  `seed`, `spec`) and exiting 0 on EOF. Internal KV is sized `ctx + 8` (default `ctx = 32768`) for speculative
+  lookahead; with `NM5_BACKEND=metal`, `state_new()` skips allocating the unused CPU KV arrays (`k, v, mk, mv`).
+- Stdout frames are length-prefixed (`<kind> <bytes>\n<payload>`, flushed per frame):
+  - `T`: raw UTF-8 answer bytes streamed as tokens are generated.
+  - `D`: per-request bench JSON (includes `cached_tokens`).
+  - `E`: non-fatal request error (engine stays alive; server returns HTTP 500).
+  - `O`: machine-readable context overflow `{"need":N,"ctx":C,"message":"..."}`; when `--ctx` was not fixed,
+    `nemotron-metal serve` restarts the engine once at the next doubling of the default `>= N` (capped at
+    `config.json`'s `max_position_embeddings` if present), stays at that size, and retries once; with explicit
+    `--ctx` (or unrecoverable overflow), the server keeps the engine alive and returns HTTP 400.
+- Prefix cache (2 checkpoint slots, disabled by `--no-cache` which resets state every request):
+  - Slot 0 is saved just before the image/user text, slot 1 just after the user text (byte offsets from `tok_chat()`).
+    Reuse always compares token IDs; `find_prefix_len()` only steps slot 0 back when its last newline would merge with
+    the text that follows.
+  - Each slot stores token IDs, Mamba SSM+conv snapshots, the crossing hidden row `h_{L-1}` (so MTP continues
+    from `mpos = L - 1` with `(h_{L-1}, ids[L])`), `has_mtp` (so `spec=1` never reuses a `spec=0` slot), and
+    a 128-bit image hash+size (skipping `tok_image` and `vision_encode` when an unchanged image sits inside the
+    cached prefix). Any slot with `len > cached` is invalidated before KV/Mamba state is mutated.

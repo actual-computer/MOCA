@@ -20,6 +20,7 @@ HF_DIR = os.path.join(MODELS, "nemotron-nvfp4")
 PACKED = os.path.join(MODELS, "packed")
 MODEL_ID = "nemotron-3.5-super-vl-nvfp4"
 MIN_MEM = 128 * 2**30
+DEFAULT_CTX = 32768   # real 120B config on Metal: ~13.1 KiB/tok (fp16 KV + split scratch; no CPU KV) -> ~420 MiB at 32K
 
 
 def die(msg, code=1):
@@ -169,18 +170,114 @@ def decode_image(url, d):
     return path
 
 
+def _read_exact(stream, n):
+    buf = bytearray()
+    while len(buf) < n:
+        c = stream.read(n - len(buf))
+        if not c: return None
+        buf += c
+    return bytes(buf)
+
+
+def read_frame(stream):
+    hdr = stream.readline()
+    if not hdr: return None, None
+    parts = hdr.strip().split(b" ", 1)
+    if len(parts) != 2 or parts[0] not in (b"T", b"E", b"O", b"D"):
+        raise ValueError(f"bad frame header: {hdr!r}")
+    n = int(parts[1])
+    if n < 0: raise ValueError(f"bad frame length: {n}")
+    data = _read_exact(stream, n)
+    if data is None: return None, None
+    return parts[0].decode("ascii"), data
+
+
+def model_max_ctx():
+    for d in (PACKED, HF_DIR):
+        try:
+            with open(os.path.join(d, "config.json")) as f: cfg = json.load(f)
+        except (OSError, ValueError): continue
+        if not isinstance(cfg, dict): continue
+        c = cfg.get("llm_config") if isinstance(cfg.get("llm_config"), dict) else cfg
+        v = c.get("max_position_embeddings") or cfg.get("max_position_embeddings")
+        if isinstance(v, (int, float)) and int(v) > 0: return int(v)
+    return None
+
+
+def grow_ctx(need, cur, base, cap):
+    if need <= cur or (cap is not None and need > cap): return None
+    target = base
+    while target < need: target *= 2
+    if cap is not None and target > cap: target = cap
+    return target if target > cur else None
+
+
+class ResidentEngine:
+    def __init__(self, ctx, no_cache=False):
+        self.ctx = ctx; self.no_cache = no_cache
+        self.proc = None; self.err_tail = []; self.err_lock = threading.Lock()
+
+    def _drain_stderr(self, pipe, tail):
+        try:
+            for line in iter(pipe.readline, b""):
+                with self.err_lock:
+                    tail.append(line.decode("utf-8", "replace"))
+                    if len(tail) > 32: del tail[:-32]
+        except OSError: pass
+
+    def start(self):
+        self.kill()
+        args = [ENGINE, "--model", PACKED, "--hf-dir", HF_DIR, "--serve", "--ctx", str(self.ctx)]
+        if self.no_cache: args.append("--no-cache")
+        try:
+            p = subprocess.Popen(args, env=engine_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as e:
+            self.proc = None; return str(e)
+        tail = []; self.err_tail = tail; self.proc = p
+        threading.Thread(target=self._drain_stderr, args=(p.stderr, tail), daemon=True).start()
+        return None
+
+    def ensure(self):
+        if self.proc is not None and self.proc.poll() is None: return None
+        return self.start()
+
+    def last_err(self):
+        with self.err_lock: msg = "".join(self.err_tail).strip()[-500:]
+        rc = self.proc.poll() if self.proc else None
+        return msg or (f"engine exited {rc}" if rc is not None else "engine died")
+
+    def kill(self):
+        p = self.proc; self.proc = None
+        if not p: return
+        if p.poll() is None:
+            try: p.kill()
+            except OSError: pass
+        for s in (p.stdin, p.stdout):
+            try: s and s.close()
+            except OSError: pass
+        try: p.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired): pass
+
+
 def cmd_serve(argv):
     import argparse
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     p = argparse.ArgumentParser(prog="nemotron-metal serve")
     p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=8080)
     p.add_argument("--max-tokens", type=int, default=1024, help="default when the request omits max_tokens")
+    p.add_argument("--ctx", type=int, default=None, help=f"fixed context length (default: {DEFAULT_CTX}, grows on demand)")
+    p.add_argument("--no-cache", action="store_true", help="disable conversation prefix caching")
     a = p.parse_args(argv)
+    base_ctx = DEFAULT_CTX; fixed_ctx = a.ctx is not None; ctx0 = a.ctx if fixed_ctx else base_ctx
+    if ctx0 <= 0: die("--ctx must be > 0", 2)
     hw_check(quiet=True); need_engine(); need_model()
     gpu = threading.Lock()   # single stream: requests run one at a time, others wait
+    eng = ResidentEngine(ctx0, a.no_cache)
+    eng.start()
+    max_ctx = None if fixed_ctx else model_max_ctx()
 
     class H(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
+        protocol_version = "HTTP/1.1"; timeout = 60   # a client that stops reading must not hold the engine
         def log_message(self, fmt, *args): sys.stderr.write("serve: " + fmt % args + "\n")
         def _json(self, code, obj):
             b = json.dumps(obj).encode(); self.send_response(code)
@@ -199,64 +296,106 @@ def cmd_serve(argv):
                 system, user, img = flatten(req.get("messages") or [])
             except (ValueError, json.JSONDecodeError) as e: return self._err(400, str(e))
             n = int(req.get("max_completion_tokens") or req.get("max_tokens") or a.max_tokens)
+            if n < 1: return self._err(400, "max_tokens must be at least 1")
+            if "\0" in user + (system or ""): return self._err(400, "messages must not contain NUL characters")
             temp = float(req.get("temperature") or 0.0); top_p = float(req.get("top_p") or 1.0)
             think = bool(req.get("think") or (req.get("chat_template_kwargs") or {}).get("enable_thinking"))
             stream = bool(req.get("stream")); rid = "chatcmpl-" + uuid.uuid4().hex[:24]; created = int(time.time())
             with tempfile.TemporaryDirectory() as td, gpu:
                 try: ipath = decode_image(img, td) if img else None
                 except (ValueError, base64.binascii.Error) as e: return self._err(400, str(e))
-                proc = subprocess.Popen(engine_args(user, system, ipath, n, temp, top_p, think, True, True), env=engine_env(),
-                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                errbuf = []; et = threading.Thread(target=lambda: errbuf.append(proc.stderr.read()), daemon=True); et.start()
                 chunk = lambda delta, fin=None: {"id": rid, "object": "chat.completion.chunk", "created": created, "model": MODEL_ID,
                                                  "choices": [{"index": 0, "delta": delta, "finish_reason": fin}]}
+                sse = lambda o: (self.wfile.write(b"data: " + json.dumps(o).encode() + b"\n\n"), self.wfile.flush())
+                def fail_out(msg, code=500, typ="engine_error"):
+                    if stream:
+                        try: sse({"error": {"message": msg, "type": typ}}); self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, OSError): pass
+                        return
+                    return self._err(code, msg, typ)
                 if stream:
                     self.send_response(200); self.send_header("Content-Type", "text/event-stream")
                     self.send_header("Cache-Control", "no-cache"); self.send_header("Connection", "close"); self.end_headers()
                     self.close_connection = True
-                    sse = lambda o: (self.wfile.write(b"data: " + json.dumps(o).encode() + b"\n\n"), self.wfile.flush())
-                    sse(chunk({"role": "assistant", "content": ""}))
-                raw, text, sent = b"", "", 0   # forward engine stdout as it arrives; hold back a possible stop marker
-                while True:
-                    b = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(4096)
-                    if not b: break
-                    raw += b; text = clean(raw.decode("utf-8", "ignore"))
-                    safe = max(sent, len(text) - HOLD)
-                    if stream and safe > sent:
-                        try: sse(chunk({"content": text[sent:safe]})); sent = safe
-                        except BrokenPipeError: proc.kill(); break
-                rc = proc.wait(); et.join()
+                    try: sse(chunk({"role": "assistant", "content": ""}))
+                    except (BrokenPipeError, ConnectionResetError, OSError): return
+                payload = {"prompt": user, "system": system, "think": think, "image": ipath,
+                           "n": n, "temp": temp, "top_p": top_p, "spec": not (temp and temp > 0)}
+                if "seed" in req and req["seed"] is not None: payload["seed"] = int(req["seed"])
+                pbytes = (json.dumps(payload) + "\n").encode("utf-8")
+                def send_once():
+                    serr = eng.ensure()
+                    if serr: return None, serr, 500, "engine_error", None
+                    try:
+                        eng.proc.stdin.write(pbytes)
+                        eng.proc.stdin.flush()
+                    except (BrokenPipeError, OSError):
+                        msg = eng.last_err(); eng.kill(); return None, msg, 500, "engine_error", None
+                    raw, text, sent, stats = b"", "", 0, {}
+                    while True:
+                        try: kind, data = read_frame(eng.proc.stdout)
+                        except (ValueError, OSError) as e:
+                            eng.kill(); return None, str(e), 500, "engine_error", None
+                        if kind is None:
+                            msg = eng.last_err(); eng.kill(); return None, msg, 500, "engine_error", None
+                        if kind == "T":
+                            raw += data; text = clean(raw.decode("utf-8", "ignore"))
+                            safe = max(sent, len(text) - HOLD)
+                            if stream and safe > sent:
+                                try: sse(chunk({"content": text[sent:safe]})); sent = safe
+                                except (BrokenPipeError, ConnectionResetError, OSError):
+                                    eng.start(); return None, None, 0, None, None
+                        elif kind == "O":
+                            try: ovf = json.loads(data.decode("utf-8", "replace"))
+                            except json.JSONDecodeError: ovf = {}
+                            need = int(ovf.get("need") or 0)
+                            msg = ovf.get("message") or f"context overflow: request needs {need} tokens, ctx is {eng.ctx}"
+                            return None, msg, 400, "invalid_request_error", (need if not raw else None)
+                        elif kind == "E":
+                            return None, data.decode("utf-8", "replace"), 500, "engine_error", None
+                        elif kind == "D":
+                            try: stats = json.loads(data.decode("utf-8", "replace"))
+                            except json.JSONDecodeError: pass
+                            return (raw, sent, stats), None, 200, None, None
+                res, err_msg, err_code, err_type, ovf_need = send_once()
+                if ovf_need is not None and not fixed_ctx:
+                    nxt = grow_ctx(ovf_need, eng.ctx, base_ctx, max_ctx)
+                    if nxt is not None:
+                        print(f"nemotron-metal: context overflow (need {ovf_need}); restarting engine with ctx={nxt}", file=sys.stderr, flush=True)
+                        prev, eng.ctx = eng.ctx, nxt
+                        serr = eng.start()
+                        if not serr: res, err_msg, err_code, err_type, _ = send_once()
+                        if serr or eng.proc is None or eng.proc.poll() is not None: eng.ctx = prev   # the larger size did not work: the next request starts at the old one
+                        if serr: return fail_out(serr)
+                    elif max_ctx is not None and ovf_need > max_ctx:
+                        err_msg = f"{err_msg} (model max is {max_ctx})"
+                if res is None:
+                    if err_msg is not None: return fail_out(err_msg, err_code, err_type)
+                    return
+                raw, sent, stats = res
                 text = clean(raw.decode("utf-8", "replace"), final=True)
                 tail = text[sent:]
-                stats = {}
-                for line in (errbuf[0] if errbuf else b"").decode("utf-8", "replace").splitlines():
-                    if line.startswith("{\"engine\""):
-                        try: stats = json.loads(line)
-                        except json.JSONDecodeError: pass
-                if rc:
-                    msg = (errbuf[0] if errbuf else b"").decode("utf-8", "replace").strip()[-500:] or f"engine exited {rc}"
-                    if stream:
-                        try: sse({"error": {"message": msg, "type": "engine_error"}}); self.wfile.write(b"data: [DONE]\n\n")
-                        except BrokenPipeError: pass
-                        return
-                    return self._err(500, msg, "engine_error")
                 gen = int(stats.get("gen_tokens", 0)); fin = "length" if gen >= n else "stop"
-                usage = {"prompt_tokens": int(stats.get("prompt_tokens", 0)), "completion_tokens": gen,
-                         "total_tokens": int(stats.get("prompt_tokens", 0)) + gen}
+                ptok = int(stats.get("prompt_tokens", 0))
+                usage = {"prompt_tokens": ptok, "completion_tokens": gen, "total_tokens": ptok + gen,
+                         "prompt_tokens_details": {"cached_tokens": int(stats.get("cached_tokens", 0))}}
                 if stream:
                     try:
                         if tail: sse(chunk({"content": tail}))
                         sse({**chunk({}, fin), "usage": usage}); self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
-                    except BrokenPipeError: pass
+                    except (BrokenPipeError, ConnectionResetError, OSError): pass
                     return
-                self._json(200, {"id": rid, "object": "chat.completion", "created": created, "model": MODEL_ID,
-                                 "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": fin}],
-                                 "usage": usage, "timings": {k: stats[k] for k in ("vision_s", "prefill_s", "decode_tok_s", "e2e_s") if k in stats}})
+                try:
+                    self._json(200, {"id": rid, "object": "chat.completion", "created": created, "model": MODEL_ID,
+                                     "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": fin}],
+                                     "usage": usage, "timings": {k: stats[k] for k in ("vision_s", "prefill_s", "decode_tok_s", "e2e_s") if k in stats}})
+                except (BrokenPipeError, ConnectionResetError, OSError): pass
 
     srv = ThreadingHTTPServer((a.host, a.port), H)
-    print(f"nemotron-metal: serving {MODEL_ID} on http://{a.host}:{a.port}/v1 (one request at a time)", flush=True)
+    print(f"nemotron-metal: serving {MODEL_ID} on http://{a.host}:{a.port}/v1 (one request at a time, ctx={ctx0})", flush=True)
     try: srv.serve_forever()
     except KeyboardInterrupt: pass
+    finally: eng.kill()
 
 
 def main():

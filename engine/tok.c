@@ -65,16 +65,19 @@ size_t tok_stream_end(const char **out) {
 // (optional image first, then text), optional system message, add_generation_prompt=True, no tools.
 // enable_thinking=0 renders '<think></think>'. Parity vs the jinja render is checked by cua-eval/toks_parity.py.
 // The processor's image expansion ('<image>' -> '<img>' + n x '<image>' + '</img>') is applied in the same pass.
-char *tok_chat(const char *system, const char *user_text, int n_img_tokens, int enable_thinking) {
+char *tok_chat(const char *system, const char *user_text, int n_img_tokens, int enable_thinking, size_t *sys_end, size_t *usr_end) {
   size_t L = strlen(user_text) + (system ? strlen(system) : 0) + (size_t)n_img_tokens * 7 + 256;
   char *s = malloc(L), *p = s;
   p += sprintf(p, "<|im_start|>system\n%s<|im_end|>\n<|im_start|>user\n", system ? system : "");
+  if (sys_end) *sys_end = (size_t)(p - s);
   if (n_img_tokens > 0) {
     p += sprintf(p, "<img>");
     for (int i = 0; i < n_img_tokens; i++) { memcpy(p, "<image>", 7); p += 7; }
     p += sprintf(p, "</img>");
   }
-  p += sprintf(p, "%s<|im_end|>\n<|im_start|>assistant\n%s", user_text, enable_thinking ? "<think>\n" : "<think></think>");
+  p = stpcpy(p, user_text);
+  if (usr_end) *usr_end = (size_t)(p - s);
+  p += sprintf(p, "<|im_end|>\n<|im_start|>assistant\n%s", enable_thinking ? "<think>\n" : "<think></think>");
   return s;
 }
 
@@ -84,7 +87,8 @@ char *tok_chat(const char *system, const char *user_text, int n_img_tokens, int 
 float *tok_image(const char *path, int *H, int *W, int *ntok, int *normalized) {
   FILE *f = fopen(path, "rb"); if (!f) { perror(path); return NULL; }
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-  void *buf = malloc((size_t)n); if (fread(buf, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(buf); return NULL; }
+  if (n <= 0) { fclose(f); return NULL; }
+  void *buf = malloc((size_t)n); if (!buf || fread(buf, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(buf); return NULL; }
   fclose(f);
   toks_img_geo g; int64_t need = toks_img_encode_f32(I, buf, (uint64_t)n, NULL, 0, &g);
   if (need < 0) { fprintf(stderr, "toks_img: %s: %s\n", path, toks_img_strerror(need)); free(buf); return NULL; }
