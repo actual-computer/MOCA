@@ -26,9 +26,18 @@ def ask(**kw):
     with urllib.request.urlopen(request(**kw), timeout=30) as r: return json.load(r)["choices"][0]["message"]["content"]
 
 engine("""
-b = sys.argv[sys.argv.index("--prompt") + 1].encode()
-for i in range(len(b)): sys.stdout.buffer.write(b[i:i + 1]); sys.stdout.flush(); time.sleep(0.002)   # splits markers and UTF-8
-print()
+import json
+if "--serve" in sys.argv:
+    for line in sys.stdin:
+        b = json.loads(line)["prompt"].encode()
+        for i in range(len(b)):
+            sys.stdout.buffer.write(b"T 1\\n" + b[i:i + 1]); sys.stdout.buffer.flush(); time.sleep(0.002)
+        d = json.dumps({"prompt_tokens": len(b), "cached_tokens": 0, "gen_tokens": 1}).encode()
+        sys.stdout.buffer.write(f"D {len(d)}\\n".encode() + d); sys.stdout.buffer.flush()
+else:
+    b = sys.argv[sys.argv.index("--prompt") + 1].encode()
+    for i in range(len(b)): sys.stdout.buffer.write(b[i:i + 1]); sys.stdout.flush(); time.sleep(0.002)   # splits markers and UTF-8
+    print()
 """)
 def stream(text):
     out, pieces = "", 0

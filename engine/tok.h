@@ -8,6 +8,7 @@ char *tok_decode(const int *ids, int n, size_t *len);
 void tok_stream_begin(void);
 size_t tok_stream_push(int id, const char **out);
 size_t tok_stream_end(const char **out);
-char *tok_chat(const char *system, const char *user_text, int n_img_tokens, int enable_thinking);
+// sys_end/usr_end (may be NULL): byte offsets just before the image/user text and just after the user text.
+char *tok_chat(const char *system, const char *user_text, int n_img_tokens, int enable_thinking, size_t *sys_end, size_t *usr_end);
 // PNG/JPEG -> resized CHW f32 [3][H][W] (HF processor equivalent); *ntok = image tokens; *normalized: see tok.c
 float *tok_image(const char *path, int *H, int *W, int *ntok, int *normalized);

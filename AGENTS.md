@@ -40,7 +40,7 @@ Use `moca` to run **NVIDIA Nemotron 3.5 Super VL (120B-A12B, NVFP4)** locally on
 - `GET /health` — liveness check (`200 OK` when ready).
 - `GET /v1/models` — returns the loaded model ID.
 - `POST /v1/chat/completions` — supports:
-  - `messages`: system + user turns. Earlier multi-turn history is folded into the user turn by the server.
+  - `messages`: system + user turns. Earlier turns are rendered as the checkpoint's own chat turns, so send the whole history every time: the server reads only what is new.
   - `image_url`: base64 `data:image/png;base64,...` (PNG, JPEG, GIF, or WebP). One image per request. Remote `http(s)://` URLs are not fetched.
   - `max_tokens` / `max_completion_tokens`: default is small; for complex UI reasoning or `--think`, set `1024`–`2048`.
   - `temperature` / `top_p`: omit or set `0` for deterministic greedy + MTP speculative decoding.

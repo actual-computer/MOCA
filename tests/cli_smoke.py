@@ -35,10 +35,30 @@ check("flatten: system + user", s == "be brief" and u == "hi" and img is None)
 s, u, img = nm.flatten([{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"},
                         {"role": "user", "content": [{"type": "text", "text": "c"},
                                                      {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}])
-check("flatten: multi-turn transcript + image", s is None and u.endswith("[user]\nc") and "[assistant]\nb" in u and img.startswith("data:image/png"))
+check("flatten: earlier turns before the image go in the system text",
+      s == "<|im_end|>\n<|im_start|>user\na<|im_end|>\n<|im_start|>assistant\n<think></think>b" and u == "c" and img.startswith("data:image/png"))
+U, A = (lambda t: {"role": "user", "content": t}), (lambda t: {"role": "assistant", "content": t})
+SHOT = lambda t, x: {"role": "user", "content": [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{x}"}}, {"type": "text", "text": t}]}
+def text(msgs, img=True):   # the whole prompt up to the end of the last user text; img=False: only up to where the image goes
+    s, u, im = nm.flatten(msgs); return f"<|im_start|>system\n{s or ''}<|im_end|>\n<|im_start|>user\n" + ((f"<{im[-4:]}>" if im else "") + u if img else "")
+for name, sysm in (("no system", []), ("system", [{"role": "system", "content": "be brief"}])):
+    c, prev, ok = sysm + [U("one.")], None, True
+    for a in ("two.", "\n three ", "<think>\nhm</think>four"):
+        prev = text(c); c = c + [A(a), U("more")]; ok &= text(c).startswith(prev + "<|im_end|>\n<|im_start|>assistant\n<think></think>")
+    check(f"flatten: every request starts with the one before ({name})", ok)
+    c, ok = sysm + [SHOT("step 1", "AAAA")], True
+    for i, x in enumerate(("BBBB", "CCCC")):
+        prev = text(c, img=False); c = c + [A("click"), SHOT(f"step {i + 2}", x)]; ok &= text(c).startswith(prev) and x in text(c)
+    check(f"flatten: a new image changes nothing before its own turn ({name})", ok)
+s, u, img = nm.flatten([SHOT("look", "AAAA"), A("ok"), U("and now?")])
+check("flatten: turns after the image follow it", s is None and u.startswith("look<|im_end|>") and u.endswith("user\nand now?") and img.endswith("AAAA"))
 try: nm.flatten([{"role": "assistant", "content": "x"}]); check("flatten: last must be user", False)
 except ValueError: check("flatten: last must be user", True)
+try: nm.flatten([U("a"), A("b"), {"role": "system", "content": "s"}]); check("flatten: last must be user (system at the end)", False)
+except ValueError: check("flatten: last must be user (system at the end)", True)
 
+s, u, img = nm.flatten([{**SHOT("s", "AAAA"), "role": "system"}, U("a"), A("b"), U("c")])
+check("flatten: an image in the system message goes with the first user turn", s == "s" and u.startswith("a<|im_end|>") and img.endswith("AAAA"))
 png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PzWvWQAAAABJRU5ErkJggg==")
 with tempfile.TemporaryDirectory() as d:
     p = nm.decode_image("data:image/png;base64," + base64.b64encode(png).decode(), d)

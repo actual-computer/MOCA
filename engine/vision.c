@@ -54,7 +54,8 @@ static int vision_metal(model *m, const float *patches, const float *x0, int row
     v += 2 * C; to_f32(m->p_norm, v);   // then zeros (bias for no-bias linears)
   }
   if ((size_t)T > capT) {
-    size_t t = T; capT = t;
+    size_t t = 1024; while (t < (size_t)T) t *= 2;   // never freed: grow by doubling
+    capT = t;
     x = nm5_mtl_alloc(t * C * 4); xn = nm5_mtl_alloc(t * C * 4); qkv = nm5_mtl_alloc(t * 3 * C * 4);
     Qb = nm5_mtl_alloc(t * C * 4); Kb = nm5_mtl_alloc(t * C * 4); Vb = nm5_mtl_alloc(t * C * 4);
     S = NULL; Ph = NULL;   // full score matrices only for the unfused attention (half or NM5_VIS_NOFLASH)

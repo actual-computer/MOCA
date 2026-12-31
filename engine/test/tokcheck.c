@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < n;) {
       const char *sys = b + i; i += strlen(sys) + 1; const char *usr = b + i; i += strlen(usr) + 1;
       int nt = atoi(b + i), th = strchr(b + i, 't') != NULL; i += strlen(b + i) + 1;   // "<n>[t]": t = enable_thinking
-      char *s = tok_chat(*sys ? sys : NULL, usr, nt, th); fputs(s, o); fputc(0, o); free(s);
+      char *s = tok_chat(*sys ? sys : NULL, usr, nt, th, NULL, NULL); fputs(s, o); fputc(0, o); free(s);
     }
   }
   fclose(o); return 0;

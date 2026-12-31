@@ -24,7 +24,7 @@ BIN = m5-cpu
 endif
 OBJ = $(patsubst %.c,$(B)/%.o,$(SRC))
 
-all: $(BIN) $(B)/test_tiny $(B)/visbench $(B)/tokcheck
+all: $(BIN) $(B)/test_tiny $(B)/test_memory $(B)/visbench $(B)/tokcheck
 # rebuild objects when CFLAGS change (stamp file holds the flags)
 $(B)/.flags: FORCE | $(B)/k
 	@echo '$(CFLAGS) $(ASFLAGS)' | cmp -s - $@ || echo '$(CFLAGS) $(ASFLAGS)' > $@
@@ -45,12 +45,15 @@ $(B)/tokcheck: test/tokcheck.c $(B)/tok.o $(TOKSLIB)
 	$(CC) $(CFLAGS) test/tokcheck.c $(B)/tok.o -o $@ $(TOKSLIB)
 $(B)/test_tiny: test/test_tiny.c $(OBJ) $(KOBJ) $(TOKSLIB)
 	$(CC) $(CFLAGS) $(filter-out %.a,$^) -o $@ -lm $(LIBS) $(TOKSLIB)
+$(B)/test_memory: test/test_memory.c $(OBJ) $(KOBJ) $(TOKSLIB)
+	$(CC) $(CFLAGS) $(filter-out %.a,$^) -o $@ -lm $(LIBS) $(TOKSLIB)
 $(B)/visbench: test/visbench.c $(OBJ) $(KOBJ) $(MLIB) $(TOKSLIB)
 	$(CC) $(CFLAGS) $(filter-out %.a,$^) -o $@ -lm $(LIBS) $(TOKSLIB)
 test/tiny/model.bin:
 	uv run --python 3.13 --with torch --with "transformers>=5" --with numpy test/tiny_golden.py test/tiny
-test: $(B)/test_tiny $(B)/tokcheck test/tiny/model.bin
+test: $(B)/test_tiny $(B)/test_memory $(B)/tokcheck test/tiny/model.bin
 	./$(B)/test_tiny test/tiny
+	./$(B)/test_memory test/tiny
 $(B)/k:
 	mkdir -p $@
 clean:
